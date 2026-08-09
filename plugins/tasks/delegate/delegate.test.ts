@@ -78,6 +78,7 @@ describe("task delegation", () => {
     });
     const client: LinearClient = {
       viewerAssignedIssues: vi.fn(),
+      activeProjectIssues: vi.fn(),
       projects: vi.fn(),
       issueLabels: vi.fn(),
       blockingRelationsByIssueIds: vi.fn(),

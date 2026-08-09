@@ -133,6 +133,33 @@ describe("Linear GraphQL client", () => {
     ]);
   });
 
+  it("loads every active issue in the selected Linear projects", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({
+        operationName: "ActiveProjectIssues",
+        variables: { projectIds: ["project-roster"], after: null },
+      });
+      expect(body.query).toContain(
+        'nin: ["completed", "canceled", "duplicate"]',
+      );
+      return response({
+        data: {
+          issues: {
+            nodes: [{ ...issue, assignee: null }],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      });
+    });
+
+    await expect(
+      createLinearClient({ apiKey: "key", fetch }).activeProjectIssues([
+        "project-roster",
+      ]),
+    ).resolves.toEqual([{ ...issue, assignee: null }]);
+  });
+
   it("normalizes both directions of blocking relations", async () => {
     const relationTarget = {
       id: "issue-2",

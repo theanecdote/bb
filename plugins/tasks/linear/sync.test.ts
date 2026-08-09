@@ -59,6 +59,7 @@ function setup(active: LinearIssue[] = [issue()]) {
         color: "#5e6ad2",
       })),
     ),
+    activeProjectIssues: vi.fn(async () => []),
     issueLabels: vi.fn(async () => [
       ...new Map(
         active.flatMap((item) =>
@@ -91,6 +92,39 @@ function setup(active: LinearIssue[] = [issue()]) {
 }
 
 describe("Linear projection and reconciliation", () => {
+  it("imports active project issues that are not assigned to the viewer", async () => {
+    const h = setup([]);
+    const rosterIssue = issue({
+      id: "roster-issue",
+      identifier: "PER-2185",
+      assignee: null,
+      project: { id: "roster", name: "Roster" },
+    });
+    vi.mocked(h.client.projects).mockResolvedValue([
+      { id: "roster", name: "Roster", icon: null, color: "#eb5757" },
+    ]);
+    vi.mocked(h.client.activeProjectIssues).mockResolvedValue([rosterIssue]);
+
+    expect((await h.service.sync()).ok).toBe(true);
+    const project = h.store.tasks.listProjects()[0]!;
+    expect(h.store.tasks.listTasks({ projectId: project.id })).toEqual([
+      expect.objectContaining({ key: "PER-2185" }),
+    ]);
+    expect(h.mappings.getActiveIssueMapping("roster-issue")).toMatchObject({
+      linearProjectId: "roster",
+    });
+    expect(h.mappings.listLinearProjects()).toEqual({
+      projects: [
+        expect.objectContaining({
+          id: "roster",
+          name: "Roster",
+          issueCount: 1,
+        }),
+      ],
+      withoutProjectCount: 0,
+    });
+  });
+
   it("maps fields and states, preserves no-op revisions, and logs unknown states once", async () => {
     const unknown = issue({
       state: { id: "mystery", name: "Mystery", type: "future", position: 1 },

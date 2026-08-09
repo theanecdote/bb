@@ -143,6 +143,14 @@ const projectsSchema = z.object({
     }),
   }),
 });
+const projectIssuesSchema = z.object({
+  data: z.object({
+    issues: z.object({
+      nodes: z.array(issueSchema),
+      pageInfo: pageInfoSchema,
+    }),
+  }),
+});
 const labelsSchema = z.object({
   data: z.object({
     issueLabels: z.object({
@@ -202,6 +210,7 @@ const QUERIES = {
   IssuesByIds: `query IssuesByIds($ids: [ID!]!, $includeArchived: Boolean!) { issues(first: 50, filter: { id: { in: $ids } }, includeArchived: $includeArchived) { nodes { ${ISSUE_FIELDS} } } }`,
   TeamStates: `query TeamStates($teamId: ID!, $after: String) { workflowStates(first: 100, after: $after, filter: { team: { id: { eq: $teamId } } }) { nodes { id name type position } pageInfo { hasNextPage endCursor } } }`,
   Projects: `query Projects($after: String) { projects(first: 100, after: $after, includeArchived: false) { nodes { id name icon color } pageInfo { hasNextPage endCursor } } }`,
+  ActiveProjectIssues: `query ActiveProjectIssues($projectIds: [ID!]!, $after: String) { issues(first: 100, after: $after, filter: { project: { id: { in: $projectIds } }, state: { type: { nin: ["completed", "canceled", "duplicate"] } } }) { nodes { ${ISSUE_FIELDS} } pageInfo { hasNextPage endCursor } } }`,
   IssueLabels: `query IssueLabels($after: String) { issueLabels(first: 100, after: $after, includeArchived: false) { nodes { id name color team { id } } pageInfo { hasNextPage endCursor } } }`,
   IssueBlocking: `query IssueBlocking($ids: [ID!]!) { issues(first: 25, filter: { id: { in: $ids } }) { nodes { id relations(first: 100) { nodes { type issue { id identifier title url } relatedIssue { id identifier title url } } pageInfo { hasNextPage endCursor } } inverseRelations(first: 100) { nodes { type issue { id identifier title url } relatedIssue { id identifier title url } } pageInfo { hasNextPage endCursor } } } } }`,
   UpdateIssue: `mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { ${ISSUE_FIELDS} } } }`,
@@ -398,6 +407,37 @@ export function createLinearClient(
         projects.push(...result.data.projects.nodes);
         const info = result.data.projects.pageInfo;
         if (!info.hasNextPage) return projects;
+        if (!info.endCursor)
+          throw new LinearApiError(
+            "LINEAR_API_ERROR",
+            "Linear returned invalid pagination data.",
+          );
+        after = info.endCursor;
+      }
+      throw new LinearApiError(
+        "LINEAR_API_ERROR",
+        "Linear page limit exceeded.",
+      );
+    },
+    async activeProjectIssues(projectIds, signal) {
+      if (projectIds.length === 0) return [];
+      const issues: LinearIssue[] = [];
+      let after: string | null = null;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const result: z.infer<typeof projectIssuesSchema> = await request(
+          "ActiveProjectIssues",
+          { projectIds, after },
+          projectIssuesSchema,
+          signal,
+        );
+        issues.push(...result.data.issues.nodes);
+        if (issues.length > MAX_ISSUES)
+          throw new LinearApiError(
+            "LINEAR_API_ERROR",
+            "Linear issue result limit exceeded.",
+          );
+        const info = result.data.issues.pageInfo;
+        if (!info.hasNextPage) return issues;
         if (!info.endCursor)
           throw new LinearApiError(
             "LINEAR_API_ERROR",

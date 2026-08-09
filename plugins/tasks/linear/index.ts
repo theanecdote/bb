@@ -38,7 +38,7 @@ export function registerLinearIntegration(
       type: "string",
       label: "Linear API key",
       description:
-        "Personal API key used to synchronize assigned Linear issues.",
+        "Personal API key used to synchronize assigned issues and active project issues.",
       secret: true,
     },
   });
