@@ -207,6 +207,25 @@ async function selectSort(
 }
 
 describe("list filter/sort preference persistence", () => {
+  it("searches labels inside a viewport-bounded scrolling menu", async () => {
+    const slot = renderProject(PROJECT_A);
+    await slot.findByText("ALP-1");
+
+    fireEvent.click(slot.getByRole("button", { name: /^Label/ }));
+    const search = await slot.findByRole("searchbox", {
+      name: "Search labels",
+    });
+    const bug = slot.getByRole("menuitemcheckbox", { name: "Bug" });
+    expect(bug.parentElement?.className).toContain("overflow-y-auto");
+
+    fireEvent.change(search, { target: { value: "ux" } });
+    expect(slot.queryByRole("menuitemcheckbox", { name: "Bug" })).toBeNull();
+    expect(slot.getByRole("menuitemcheckbox", { name: "UX" })).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(slot.getByText("No labels found")).toBeTruthy();
+  });
+
   it("restores sort and filters after unmount (navigation / remount)", async () => {
     const registration = app.navPanels[0]!;
     const slot = renderSlot(

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   TASK_PRIORITIES,
   TASK_STATUSES,
@@ -31,16 +31,20 @@ function FilterChip({
   icon,
   label,
   selectedNames,
+  contentClassName,
+  onOpenChange,
   children,
 }: {
   icon: IconName;
   label: string;
   selectedNames: readonly string[];
+  contentClassName?: string;
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
   const active = selectedNames.length > 0;
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -60,7 +64,10 @@ function FilterChip({
           ) : null}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-44">
+      <DropdownMenuContent
+        align="start"
+        className={cn("min-w-44", contentClassName)}
+      >
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -152,11 +159,28 @@ export function ListFilterBar({
   labelOptions: readonly LabelFilterOption[];
   taskCount: number | undefined;
 }) {
+  const [labelSearch, setLabelSearch] = useState("");
   const keepOpen = (event: Event) => event.preventDefault();
   // Show the Label chip whenever there are options or a remembered selection
   // (including stale names that no longer exist in the catalog).
   const showLabelChip =
     labelOptions.length > 0 || filters.labelNames.length > 0;
+  const normalizedLabelSearch = labelSearch.trim().toLocaleLowerCase();
+  const visibleLabelOptions = useMemo(
+    () =>
+      normalizedLabelSearch === ""
+        ? labelOptions
+        : labelOptions.filter((option) =>
+            option.name.toLocaleLowerCase().includes(normalizedLabelSearch),
+          ),
+    [labelOptions, normalizedLabelSearch],
+  );
+  const staleLabelNames = filters.labelNames.filter(
+    (name) =>
+      !labelOptions.some((option) => option.name === name) &&
+      (normalizedLabelSearch === "" ||
+        name.toLocaleLowerCase().includes(normalizedLabelSearch)),
+  );
   return (
     // The chips live in their own horizontal scroller while the task count is
     // pinned outside it, so the count never wraps and stays visible however
@@ -224,38 +248,56 @@ export function ListFilterBar({
             icon="ListTodo"
             label="Label"
             selectedNames={filters.labelNames}
+            contentClassName="w-64 max-h-[min(32rem,calc(100vh-2rem))] overflow-hidden p-0"
+            onOpenChange={(open) => {
+              if (!open) setLabelSearch("");
+            }}
           >
-            {labelOptions.map((option) => (
-              <DropdownMenuCheckboxItem
-                key={option.name}
-                checked={filters.labelNames.includes(option.name)}
-                onSelect={keepOpen}
-                onCheckedChange={(checked) =>
-                  onChange({
-                    ...filters,
-                    labelNames: toggled(
-                      filters.labelNames,
-                      option.name,
-                      checked === true,
-                    ),
-                  })
-                }
-              >
-                <span className="flex items-center gap-2">
-                  <span
-                    aria-hidden
-                    className="size-2 rounded-full"
-                    style={{ backgroundColor: option.color }}
-                  />
-                  {option.name}
-                </span>
-              </DropdownMenuCheckboxItem>
-            ))}
-            {filters.labelNames
-              .filter(
-                (name) => !labelOptions.some((option) => option.name === name),
-              )
-              .map((name) => (
+            <div className="border-b border-border-hairline p-2">
+              <div className="flex items-center gap-2 rounded-md border border-input bg-background px-2">
+                <Icon
+                  name="Search"
+                  className="size-3.5 text-muted-foreground"
+                />
+                <input
+                  type="search"
+                  aria-label="Search labels"
+                  value={labelSearch}
+                  onChange={(event) => setLabelSearch(event.target.value)}
+                  onKeyDown={(event) => event.stopPropagation()}
+                  className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                  placeholder="Search labels"
+                />
+              </div>
+            </div>
+            <div className="max-h-[min(27rem,calc(100vh-7rem))] overflow-y-auto p-1">
+              {visibleLabelOptions.map((option) => (
+                <DropdownMenuCheckboxItem
+                  key={option.name}
+                  checked={filters.labelNames.includes(option.name)}
+                  onSelect={keepOpen}
+                  onCheckedChange={(checked) =>
+                    onChange({
+                      ...filters,
+                      labelNames: toggled(
+                        filters.labelNames,
+                        option.name,
+                        checked === true,
+                      ),
+                    })
+                  }
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: option.color }}
+                    />
+                    <span className="truncate">{option.name}</span>
+                  </span>
+                </DropdownMenuCheckboxItem>
+              ))}
+              {staleLabelNames.map((name) => (
                 <DropdownMenuCheckboxItem
                   key={`stale:${name}`}
                   checked
@@ -271,16 +313,23 @@ export function ListFilterBar({
                     })
                   }
                 >
-                  <span className="flex items-center gap-2 text-muted-foreground">
+                  <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
                     <span
                       aria-hidden
-                      className="size-2 rounded-full bg-muted-foreground/40"
+                      className="size-2 shrink-0 rounded-full bg-muted-foreground/40"
                     />
-                    {name}
-                    <span className="text-xs">(unavailable)</span>
+                    <span className="truncate">{name}</span>
+                    <span className="shrink-0 text-xs">(unavailable)</span>
                   </span>
                 </DropdownMenuCheckboxItem>
               ))}
+              {visibleLabelOptions.length === 0 &&
+              staleLabelNames.length === 0 ? (
+                <div className="px-2 py-5 text-center text-sm text-muted-foreground">
+                  No labels found
+                </div>
+              ) : null}
+            </div>
           </FilterChip>
         ) : null}
         {hasActiveFilters(filters) ? (
