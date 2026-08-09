@@ -214,10 +214,12 @@ describe("list sorting (compact viewport)", () => {
     fireEvent.keyDown(window, { key: "x" });
     expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(true);
 
-    const command = slot.getByRole("textbox", { name: "Command" });
-    command.focus();
-    fireEvent.keyDown(command, { key: "x" });
+    const editable = document.createElement("input");
+    document.body.append(editable);
+    editable.focus();
+    fireEvent.keyDown(editable, { key: "x" });
     expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(true);
+    editable.remove();
     const input = document.createElement("input");
     document.body.append(input);
     input.focus();

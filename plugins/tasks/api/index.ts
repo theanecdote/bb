@@ -634,6 +634,16 @@ async function resolveProviderBadges(
   return badges;
 }
 
+async function listProvidersOrEmpty(
+  bb: BbPluginApi,
+): Promise<Awaited<ReturnType<typeof bb.sdk.providers.list>>> {
+  try {
+    return await bb.sdk.providers.list();
+  } catch {
+    return [];
+  }
+}
+
 interface CreateCommentInput {
   taskId: string;
   kind: StoredComment["kind"];
@@ -1381,8 +1391,56 @@ export function registerHandlers(
         throw error;
       }
     },
-    listTaskThreads(input) {
-      return { taskThreads: store.tasks.listTaskThreads(input.taskId) };
+    async listTaskThreads(input) {
+      const taskThreads = store.tasks.listTaskThreads(input.taskId);
+      const live = await Promise.all(
+        taskThreads.map(async (taskThread) => {
+          try {
+            const thread = await bb.sdk.threads.get({
+              threadId: taskThread.threadId,
+            });
+            return {
+              taskThread,
+              providerId:
+                typeof thread.providerId === "string"
+                  ? thread.providerId
+                  : null,
+            };
+          } catch {
+            return { taskThread, providerId: null };
+          }
+        }),
+      );
+      const providerIds = new Set(
+        live.flatMap((item) =>
+          item.providerId === null ? [] : [item.providerId],
+        ),
+      );
+      const providers =
+        providerIds.size === 0 ? [] : await listProvidersOrEmpty(bb);
+      const providerById = new Map(
+        providers.map((provider) => [
+          provider.id,
+          {
+            id: provider.id,
+            name: provider.displayName,
+            logoUrl: provider.logoUrl,
+          },
+        ]),
+      );
+      return {
+        taskThreads: live.map(({ taskThread, providerId }) => ({
+          ...taskThread,
+          provider:
+            providerId === null
+              ? null
+              : (providerById.get(providerId) ?? {
+                  id: providerId,
+                  name: providerId,
+                  logoUrl: null,
+                }),
+        })),
+      };
     },
     async listTaskPullRequests(input) {
       return listTaskPullRequests(bb, store, input.taskId);
@@ -1417,6 +1475,7 @@ export function registerHandlers(
         providers: providers.map((provider) => ({
           id: provider.id,
           name: provider.displayName,
+          logoUrl: provider.logoUrl ?? null,
           supportedPermissionModes:
             provider.capabilities.supportedPermissionModes,
         })),
@@ -1476,23 +1535,45 @@ export function registerHandlers(
         : (
             await bb.sdk.threads.list({
               limit: MAX_THREAD_SEARCH_RESULTS,
+              ...(input.projectId ? { projectId: input.projectId } : {}),
             })
           ).filter((thread) => {
+            if (input.projectId && thread.projectId !== input.projectId)
+              return false;
             if (query.length === 0) return true;
             const title = thread.title ?? thread.titleFallback ?? "";
             return title
               .toLocaleLowerCase()
               .includes(query.toLocaleLowerCase());
           });
+      const selected = threads
+        .sort((left, right) => right.updatedAt - left.updatedAt)
+        .slice(0, limit)
+        .filter(
+          (thread) => !input.projectId || thread.projectId === input.projectId,
+        );
+      const providers = await listProvidersOrEmpty(bb);
+      const providerById = new Map(
+        providers.map((provider) => [
+          provider.id,
+          {
+            id: provider.id,
+            name: provider.displayName,
+            logoUrl: provider.logoUrl,
+          },
+        ]),
+      );
       return {
-        threads: threads
-          .sort((left, right) => right.updatedAt - left.updatedAt)
-          .slice(0, limit)
-          .map((thread) => ({
-            id: thread.id,
-            title: thread.title ?? thread.titleFallback ?? "Untitled thread",
-            status: thread.status,
-          })),
+        threads: selected.map((thread) => ({
+          id: thread.id,
+          title: thread.title ?? thread.titleFallback ?? "Untitled thread",
+          status: thread.status,
+          provider: providerById.get(thread.providerId) ?? {
+            id: thread.providerId,
+            name: thread.providerId,
+            logoUrl: null,
+          },
+        })),
       };
     },
     async listBbProjects() {

@@ -20,7 +20,11 @@ function createFakePluginHost(
     sdk: {
       ...options.sdk,
       projects: {
-        list: async () => [{ id: "proj_bb" }, { id: "proj_tasks" }, { id: "proj_demo" }],
+        list: async () => [
+          { id: "proj_bb" },
+          { id: "proj_tasks" },
+          { id: "proj_demo" },
+        ],
         ...options.sdk?.projects,
       },
     },
@@ -163,10 +167,22 @@ describe("task delegation", () => {
       linearStateId: "todo",
       linearUpdatedAt: "2026-08-08T00:00:00.000Z",
       active: true,
-      assignee: { id: "viewer", name: "Viewer", displayName: "Viewer", initials: "V", avatarUrl: null },
+      assignee: {
+        id: "viewer",
+        name: "Viewer",
+        displayName: "Viewer",
+        initials: "V",
+        avatarUrl: null,
+      },
     });
     const client: LinearClient = {
-      viewer: vi.fn(async () => ({ id: "viewer", name: "Viewer", displayName: "Viewer", initials: "V", avatarUrl: null })),
+      viewer: vi.fn(async () => ({
+        id: "viewer",
+        name: "Viewer",
+        displayName: "Viewer",
+        initials: "V",
+        avatarUrl: null,
+      })),
       viewerAssignedIssues: vi.fn(),
       activeProjectIssues: vi.fn(),
       projects: vi.fn(),
@@ -595,6 +611,109 @@ describe("task delegation", () => {
         payload: { taskId: task.id, projectId: project.id },
       },
     ]);
+
+    await harness.dispose();
+  });
+
+  it("attaches one eligible existing thread to many tasks in order", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "tasks",
+      sdk: {
+        threads: {
+          get: async () =>
+            makeThreadResponse({
+              id: "thr_existing",
+              projectId: "proj_current",
+              title: "Existing worker",
+              status: "active",
+              visibility: "visible",
+              archivedAt: null,
+              deletedAt: null,
+            }),
+        },
+      },
+    });
+    const store = createStore(bb.storage.database());
+    const project = store.tasks.createProject({
+      name: "Attach many",
+      prefix: "ATM",
+      color: "blue",
+    });
+    const tasks = ["First", "Second"].map((title) =>
+      store.tasks.createTask({ projectId: project.id, title }),
+    );
+    registerDelegation(bb, store);
+
+    await expect(
+      harness.callRpc("taskThreadsAttachMany", {
+        taskIds: tasks.map((task) => task.id),
+        threadId: "thr_existing",
+        bbProjectId: "proj_current",
+        expectedViewerId: null,
+      }),
+    ).resolves.toEqual({
+      results: tasks.map((task) => ({
+        ok: true,
+        taskId: task.id,
+        threadId: "thr_existing",
+        claimed: false,
+      })),
+    });
+    expect(
+      tasks.map((task) => store.tasks.listTaskThreads(task.id)[0]?.threadId),
+    ).toEqual(["thr_existing", "thr_existing"]);
+    expect(harness.sdk.callsTo("threads.get")).toEqual([
+      [{ threadId: "thr_existing" }],
+    ]);
+
+    await harness.dispose();
+  });
+
+  it("returns typed per-task failures when an existing thread is ineligible", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "tasks",
+      sdk: {
+        threads: {
+          get: async () =>
+            makeThreadResponse({
+              id: "thr_other",
+              projectId: "proj_other",
+            }),
+        },
+      },
+    });
+    const store = createStore(bb.storage.database());
+    const project = store.tasks.createProject({
+      name: "Attach failure",
+      prefix: "ATF",
+      color: "blue",
+    });
+    const task = store.tasks.createTask({
+      projectId: project.id,
+      title: "Task",
+    });
+    registerDelegation(bb, store);
+
+    await expect(
+      harness.callRpc("taskThreadsAttachMany", {
+        taskIds: [task.id],
+        threadId: "thr_other",
+        bbProjectId: "proj_current",
+        expectedViewerId: null,
+      }),
+    ).resolves.toEqual({
+      results: [
+        {
+          ok: false,
+          taskId: task.id,
+          error: {
+            code: "thread_ineligible",
+            message: "Thread is not eligible for this BB project",
+          },
+        },
+      ],
+    });
+    expect(store.tasks.listTaskThreads(task.id)).toEqual([]);
 
     await harness.dispose();
   });

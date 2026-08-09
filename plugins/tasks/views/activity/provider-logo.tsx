@@ -73,7 +73,7 @@ function ProviderLogoImage({ provider }: { provider: CommentProvider }) {
  * it remains recognizable as a fallback. Kept SDK-free so it renders in a
  * plain jsdom test.
  */
-function ProviderBrandAvatar({
+export function ProviderBrandAvatar({
   provider,
 }: {
   provider: CommentProvider | null;
