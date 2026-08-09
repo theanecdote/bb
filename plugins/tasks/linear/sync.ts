@@ -53,6 +53,7 @@ export interface LinearSyncDependencies {
       >);
   mappings: LinearMappingStore;
   store: TasksApiStore;
+  listBbProjects: () => Promise<readonly { id: string; name: string }[]>;
   isCurrentSnapshot?: (snapshot: {
     apiKeyFingerprint: string;
     generation?: number;
@@ -68,6 +69,37 @@ class LinearMappingError extends Error {
 }
 
 class StaleLinearSnapshotError extends Error {}
+
+function caseFoldedProjectName(name: string): string {
+  return name.toLowerCase();
+}
+
+export function matchLinearProjectsToBbProjects(
+  linearProjects: readonly { id: string; name: string }[],
+  bbProjects: readonly { id: string; name: string }[],
+): Array<{ linearProjectId: string; bbProjectId: string }> {
+  const bbByName = new Map<string, Array<{ id: string }>>();
+  for (const project of bbProjects) {
+    const name = caseFoldedProjectName(project.name);
+    const matches = bbByName.get(name) ?? [];
+    matches.push(project);
+    bbByName.set(name, matches);
+  }
+  return linearProjects
+    .flatMap((project) => {
+      const matches = bbByName.get(caseFoldedProjectName(project.name));
+      return matches?.length === 1
+        ? [{ linearProjectId: project.id, bbProjectId: matches[0]!.id }]
+        : [];
+    })
+    .sort((left, right) =>
+      left.linearProjectId < right.linearProjectId
+        ? -1
+        : left.linearProjectId > right.linearProjectId
+          ? 1
+          : 0,
+    );
+}
 
 function priority(value: number): TaskPriority {
   return (
@@ -250,6 +282,11 @@ export function createLinearSyncService(
       const reconciledById = new Map(
         reconciled.map((issue) => [issue.id, issue]),
       );
+      const bbProjects = await deps.listBbProjects();
+      const linearProjectTargets = matchLinearProjectsToBbProjects(
+        projects,
+        bbProjects,
+      );
 
       if (!deps.isCurrentSnapshot?.(currentRuntime) && deps.isCurrentSnapshot)
         throw new StaleLinearSnapshotError();
@@ -262,7 +299,21 @@ export function createLinearSyncService(
         updatedTasks = 0,
         deactivatedTasks = 0;
       deps.store.transaction(() => {
+        const previousExecutionTargets =
+          deps.mappings.listLinearProjectExecutionTargets();
         deps.mappings.replaceLinearProjects(projects);
+        deps.mappings.replaceLinearProjectExecutionTargets(
+          linearProjectTargets,
+        );
+        const executionTargetsChanged =
+          JSON.stringify(previousExecutionTargets) !==
+          JSON.stringify(linearProjectTargets);
+        if (executionTargetsChanged) {
+          for (const mapping of deps.mappings.listActiveIssueMappings()) {
+            const task = deps.store.tasks.getTask(mapping.taskId);
+            if (task) changedTasks.set(task.id, task.projectId);
+          }
+        }
         deps.mappings.replaceLinearLabels(
           labels.map((label) => ({
             id: label.id,
@@ -406,6 +457,9 @@ export function createLinearSyncService(
           const assigneeChanged =
             mapping !== undefined &&
             JSON.stringify(mapping.assignee) !== JSON.stringify(issue.assignee);
+          const linearProjectChanged =
+            mapping !== undefined &&
+            mapping.linearProjectId !== (issue.project?.id ?? null);
           deps.mappings.upsertIssueMapping({
             linearIssueId: issue.id,
             taskId: task.id,
@@ -419,7 +473,8 @@ export function createLinearSyncService(
             active: true,
             assignee: issue.assignee,
           });
-          if (assigneeChanged) changedTasks.set(task.id, task.projectId);
+          if (assigneeChanged || linearProjectChanged)
+            changedTasks.set(task.id, task.projectId);
           const desiredLabelIds = issue.labelIds.map((linearLabelId) => {
             const labelMapping = deps.mappings.getLinearLabelMapping(
               linearLabelId,

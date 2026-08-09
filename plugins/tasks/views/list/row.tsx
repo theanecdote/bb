@@ -229,7 +229,13 @@ export function TaskRow({
         <span className="col-start-4 row-start-2 flex min-w-0 items-center gap-1.5 justify-self-end text-xs text-subtle-foreground @max-md:overflow-hidden @md:shrink-0">
           {task.executionTarget ? (
             <span
-              title={`Execution target (${task.executionTarget.source === "task" ? "task override" : "tracker project"})`}
+              title={`Execution target (${
+                task.executionTarget.source === "task"
+                  ? "task override"
+                  : task.executionTarget.source === "linear_project"
+                    ? "Linear project"
+                    : "tracker project"
+              })`}
               className="max-w-32 truncate"
             >
               {bbProjectNames.get(task.executionTarget.bbProjectId) ??

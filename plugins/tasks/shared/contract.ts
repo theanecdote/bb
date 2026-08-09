@@ -152,7 +152,7 @@ export const taskSchema = z
     executionTarget: z
       .object({
         bbProjectId: z.string().startsWith("proj_"),
-        source: z.enum(["task", "tracker_project"]),
+        source: z.enum(["task", "linear_project", "tracker_project"]),
       })
       .strict()
       .nullable(),

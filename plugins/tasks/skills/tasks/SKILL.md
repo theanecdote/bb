@@ -18,8 +18,9 @@ Linear-backed projects are import-only: do not create local tasks in them.
 Linear owns task numbers, keys, title, description, priority, due date, and
 workflow status; sync refreshes those fields. Labels, hierarchy, project color,
 local comments, and attached agent threads remain BB-owned. Delegation uses a
-task-level BB project target when present, then the tracker-project link as
-fallback. Attachments to mapped tasks
+task-level BB project target when present, then the uniquely name-matched
+Linear project (case-insensitive only), then the tracker-project link as fallback.
+Automatic matching is read-only and never claims Linear ownership. Attachments to mapped tasks
 are refused rather than uploaded to Linear. `bb tasks comment` posts a user
 comment to the mapped Linear issue; agent/system comments and Linear's existing
 comment transcript are not copied across.
