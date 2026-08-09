@@ -35,6 +35,7 @@ import {
 import { editedTasks, matchesFilters } from "./optimistic.js";
 import { useListTaskEdits } from "./use-task-edits.js";
 import { TaskRow } from "./row.js";
+import { BulkToolbar, type BulkAction } from "./bulk-toolbar.js";
 
 export interface ListViewProps {
   /** null renders the cross-project "All tasks" list. */
@@ -129,6 +130,10 @@ export function ListView({
     });
   };
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const selectionAnchor = useRef<string | null>(null);
+  const hoveredTaskId = useRef<string | null>(null);
+  const [requestedBulkAction, setRequestedBulkAction] = useState<BulkAction | null>(null);
 
   const labelProjectIds = useMemo(
     () =>
@@ -206,6 +211,45 @@ export function ListView({
     () => groupTasksByStatus(sortTasks(displayTasks ?? [], sort)),
     [displayTasks, sort],
   );
+  const renderedTaskIds = useMemo(
+    () => groups.flatMap((group) => group.tasks.map((task) => task.id)),
+    [groups],
+  );
+  useEffect(() => {
+    const visible = new Set((displayTasks ?? []).map((task) => task.id));
+    setSelectedIds((current) => {
+      const next = new Set([...current].filter((id) => visible.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [displayTasks]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && selectedIds.size) {
+        setSelectedIds(new Set());
+        selectionAnchor.current = null;
+      }
+      if (event.key.toLowerCase() !== "x" || event.ctrlKey || event.metaKey || event.altKey) return;
+      const row = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-task-id]");
+      const id = row?.dataset.taskId ?? hoveredTaskId.current ?? undefined;
+      if (id) { event.preventDefault(); toggleSelection(id, event.shiftKey); }
+    };
+    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
+  });
+  const toggleSelection = (id: string, range: boolean) => {
+    const ordered = renderedTaskIds;
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (range && selectionAnchor.current) {
+        const indexes = [ordered.indexOf(selectionAnchor.current), ordered.indexOf(id)];
+        if (indexes.every((index) => index >= 0)) {
+          const [a, b] = indexes.sort((x, y) => x - y);
+          for (const rangeId of ordered.slice(a, b + 1)) next.add(rangeId);
+        } else if (next.has(id)) next.delete(id); else next.add(id);
+      } else if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+    selectionAnchor.current = id;
+  };
 
   const showProject = projectId === null;
   const filtered = hasActiveFilters(filters);
@@ -221,6 +265,10 @@ export function ListView({
     filters,
     sort,
   });
+  useEffect(() => {
+    setSelectedIds(new Set());
+    selectionAnchor.current = null;
+  }, [scopeKey]);
   // `useListTasks` keeps the previous scope's rows on screen while it refetches
   // and only flips `isLoading` in a later effect, so on the first render after a
   // filter/sort change the rows are stale but `isLoading` is still false. Treat
@@ -329,6 +377,9 @@ export function ListView({
             onEdit={edits.edit}
             onOpen={() => navigation.go({ kind: "task", taskKey: task.key })}
             pending={edits.pending.has(task.id)}
+            selected={selectedIds.has(task.id)}
+            onSelect={(range) => toggleSelection(task.id, range)}
+            onBulkAction={selectedIds.size > 0 ? setRequestedBulkAction : undefined}
           />
         ))}
       </section>
@@ -345,8 +396,16 @@ export function ListView({
         labelOptions={labelOptions}
         taskCount={displayTasks?.length}
       />
+      {displayTasks && displayTasks.length > 0 && selectedIds.size === 0 ? (
+        <div className="flex justify-end border-b border-border-hairline px-3.5 py-1">
+          <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set(renderedTaskIds))}>Select all displayed</Button>
+        </div>
+      ) : null}
+      {selectedIds.size > 0 ? <BulkToolbar tasks={groups.flatMap((group) => group.tasks).filter((task) => selectedIds.has(task.id))} onClear={() => { setSelectedIds(new Set()); selectionAnchor.current = null; }} onComplete={(message, error) => push(error ? "error" : "info", message)} requestedAction={requestedBulkAction} onRequestedActionHandled={() => setRequestedBulkAction(null)} /> : null}
       <div
         ref={scrollRef}
+        onPointerOver={(event) => { hoveredTaskId.current = (event.target as HTMLElement).closest<HTMLElement>("[data-task-id]")?.dataset.taskId ?? null; }}
+        onPointerLeave={() => { hoveredTaskId.current = null; }}
         className="min-h-0 flex-1 overflow-y-auto @container"
       >
         {body}

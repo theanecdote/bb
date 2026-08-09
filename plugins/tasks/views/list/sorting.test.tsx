@@ -92,6 +92,8 @@ function renderList() {
     {
       rpc: {
         listProjects: () => ({ projects: [project] }),
+        listBbProjects: () => ({ bbProjects: [] }),
+        linearStatus: () => ({ configured: false }),
         listFolders: () => ({ folders: [] }),
         listPresets: () => ({ presets: [] }),
         sidebarSummary: () => ({ projects: [] }),
@@ -173,5 +175,31 @@ describe("list sorting (compact viewport)", () => {
         "Priority",
       ),
     );
+  });
+
+  it("selects ranges in rendered order and supports keyboard selection and clearing", async () => {
+    const slot = renderList();
+    await slot.findByText("TSK-1");
+    await selectSort(slot, "Priority");
+    await waitFor(async () =>
+      expect(await rowOrder(slot)).toEqual(["TSK-2", "TSK-1", "TSK-4", "TSK-3"]),
+    );
+
+    const checkbox = (key: string) =>
+      within(slot.container.querySelector(`[data-task-key="${key}"]`)!).getByRole("checkbox");
+    fireEvent.click(checkbox("TSK-2"));
+    fireEvent.click(checkbox("TSK-4"), { shiftKey: true });
+    expect(["TSK-2", "TSK-1", "TSK-4"].map((key) => (checkbox(key) as HTMLInputElement).checked)).toEqual([true, true, true]);
+    expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect((checkbox("TSK-2") as HTMLInputElement).checked).toBe(false));
+    const open = within(slot.container.querySelector('[data-task-key="TSK-3"]')!).getByRole("button", { name: /Open TSK-3/ });
+    open.focus();
+    fireEvent.keyDown(window, { key: "x" });
+    expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(slot.getByRole("button", { name: "Select all displayed" }));
+    await waitFor(() => expect(slot.getAllByRole("checkbox").every((item) => (item as HTMLInputElement).checked)).toBe(true));
   });
 });
