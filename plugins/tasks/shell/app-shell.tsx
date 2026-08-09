@@ -3,6 +3,7 @@ import type { PluginNavPanelProps } from "@bb/plugin-sdk/app";
 import {
   useActiveTasks,
   useFolders,
+  useLinearProjects,
   usePresets,
   useProjects,
   useSidebarSummary,
@@ -153,8 +154,10 @@ function NoProjectsEmptyState({ onNewProject }: { onNewProject: () => void }) {
 function RouteOutlet({
   route,
   boardUsable,
+  linearProjects,
 }: {
   route: TasksRoute;
+  linearProjects: ReturnType<typeof useLinearProjects>["data"];
   /** False in phone-width containers: board routes fall back to the list
       (deep links/rotation would otherwise strand a crushed board with the
       toggle hidden). The URL keeps the board view for when width returns. */
@@ -167,6 +170,15 @@ function RouteOutlet({
       return <ListView projectId={null} activeOnly />;
     case "manage":
       return <ManagePanel />;
+    case "linear-project": {
+      const project =
+        route.linearProjectId === null
+          ? { id: null, name: "No project" }
+          : (linearProjects?.projects.find(
+              (candidate) => candidate.id === route.linearProjectId,
+            ) ?? { id: route.linearProjectId, name: "Linear project" });
+      return <ListView projectId={null} linearProject={project} />;
+    }
     case "task":
       return <DetailView taskKey={route.taskKey} />;
     case "project":
@@ -232,6 +244,7 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
 
   const folders = useFolders();
   const projects = useProjects();
+  const linearProjects = useLinearProjects();
   const summaries = useSidebarSummary();
   const presets = usePresets();
   const activeTasks = useActiveTasks();
@@ -295,6 +308,7 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
       route={route}
       folders={folders.data}
       projects={projects.data}
+      linearProjects={linearProjects.data}
       summaries={summaries.data}
       presets={presets.data}
       activeTasks={activeTasks.data}
@@ -321,6 +335,7 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
         <TasksTopbar
           route={route}
           projects={projects.data}
+          linearProjects={linearProjects.data}
           sidebarCollapsed={effectiveSidebarCollapsed}
           pagerScope={
             lastBrowseRouteRef.current === null
@@ -330,6 +345,10 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
                     lastBrowseRouteRef.current.kind === "project"
                       ? lastBrowseRouteRef.current.projectId
                       : null,
+                  linearProjectId:
+                    lastBrowseRouteRef.current.kind === "linear-project"
+                      ? lastBrowseRouteRef.current.linearProjectId
+                      : undefined,
                 }
           }
           onNavigate={navigation.go}
@@ -343,7 +362,11 @@ function TasksAppShellContent({ subPath }: PluginNavPanelProps) {
               onNewProject={() => setNewProjectOpen(true)}
             />
           ) : (
-            <RouteOutlet route={route} boardUsable={boardUsable} />
+            <RouteOutlet
+              route={route}
+              boardUsable={boardUsable}
+              linearProjects={linearProjects.data}
+            />
           )}
         </div>
       </main>

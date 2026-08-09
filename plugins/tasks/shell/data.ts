@@ -15,6 +15,7 @@ export type TasksRpc = ReturnType<typeof useTasksRpc>;
 
 export interface TaskListQuery {
   projectId?: string;
+  linearProjectId?: string | null;
   statuses?: TaskStatus[];
   priorities?: TaskPriority[];
   labelIds?: string[];
@@ -165,6 +166,13 @@ export function useProjects() {
   return useTasksQuery(
     async (rpc) => (await rpc.call("listProjects", {})).projects,
     ["projects:changed"],
+  );
+}
+
+export function useLinearProjects() {
+  return useTasksQuery(
+    async (rpc) => await rpc.call("listLinearProjects", null),
+    ["linear:changed"],
   );
 }
 

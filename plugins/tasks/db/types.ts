@@ -189,6 +189,8 @@ export interface UpdateTaskInput {
 
 export interface ListTasksFilters {
   projectId?: string;
+  /** undefined = no Linear project filter; null = issues without a project. */
+  linearProjectId?: string | null;
   statuses?: readonly TaskStatus[];
   priorities?: readonly TaskPriority[];
   labelIds?: readonly string[];

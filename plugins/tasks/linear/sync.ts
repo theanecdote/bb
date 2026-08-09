@@ -304,6 +304,8 @@ export function createLinearSyncService(
             url: issue.url,
             linearStateId: issue.state.id,
             linearUpdatedAt: issue.updatedAt,
+            linearProjectId: issue.project?.id ?? null,
+            linearProjectName: issue.project?.name ?? null,
             active: true,
           });
         }

@@ -29,6 +29,10 @@ describe("listPreferenceScope", () => {
     expect(listPreferenceScope("01HZZZZZZZZZZZZZZZZZZZZZP1", true)).toBe(
       "active",
     );
+    expect(listPreferenceScope(null, false, "linear-project-1")).toBe(
+      "linear:linear-project-1",
+    );
+    expect(listPreferenceScope(null, false, null)).toBe("linear:unassigned");
   });
 });
 

@@ -3,6 +3,7 @@ import type {
   Folder,
   Preset,
   Project,
+  LinearProject,
   SidebarProjectSummary,
   Task,
 } from "../shared/contract.js";
@@ -187,6 +188,9 @@ export interface TasksSidebarProps {
   route: TasksRoute;
   folders: Folder[] | undefined;
   projects: Project[] | undefined;
+  linearProjects:
+    | { projects: LinearProject[]; withoutProjectCount: number }
+    | undefined;
   summaries: SidebarProjectSummary[] | undefined;
   presets: Preset[] | undefined;
   activeTasks: Task[] | undefined;
@@ -205,6 +209,7 @@ export function TasksSidebar({
   route,
   folders,
   projects,
+  linearProjects,
   summaries,
   presets,
   activeTasks,
@@ -263,6 +268,8 @@ export function TasksSidebar({
     [summaries],
   );
   const activeProjectId = route.kind === "project" ? route.projectId : null;
+  const activeLinearProjectId =
+    route.kind === "linear-project" ? route.linearProjectId : undefined;
   const openProject = (projectId: string) =>
     onNavigate({
       kind: "project",
@@ -366,6 +373,55 @@ export function TasksSidebar({
           <SidebarSkeleton />
         ) : (
           <>
+            {linearProjects &&
+            (linearProjects.projects.length > 0 ||
+              linearProjects.withoutProjectCount > 0) ? (
+              <>
+                <SectionHeader label="Linear projects" />
+                <div className="space-y-px">
+                  {linearProjects.projects.map((project) => (
+                    <SidebarRow
+                      key={project.id}
+                      active={activeLinearProjectId === project.id}
+                      onClick={() =>
+                        onNavigate({
+                          kind: "linear-project",
+                          linearProjectId: project.id,
+                        })
+                      }
+                      title={project.name}
+                    >
+                      <Icon name="Folder" className="size-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {project.name}
+                      </span>
+                      <RowCount value={project.issueCount} />
+                    </SidebarRow>
+                  ))}
+                  {linearProjects.withoutProjectCount > 0 ? (
+                    <SidebarRow
+                      active={activeLinearProjectId === null}
+                      onClick={() =>
+                        onNavigate({
+                          kind: "linear-project",
+                          linearProjectId: null,
+                        })
+                      }
+                      title="No Linear project"
+                    >
+                      <Icon
+                        name="Folder"
+                        className="size-3.5 shrink-0 opacity-60"
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        No project
+                      </span>
+                      <RowCount value={linearProjects.withoutProjectCount} />
+                    </SidebarRow>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
             {ungrouped.length > 0 ? (
               <>
                 <SectionHeader label="Projects" />

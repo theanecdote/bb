@@ -276,6 +276,28 @@ const MIGRATIONS = [
     CREATE UNIQUE INDEX idx_linear_issue_tasks_one_active_issue
       ON linear_issue_tasks(linear_issue_id) WHERE active = 1;
   `,
+  `
+    ALTER TABLE linear_issue_tasks ADD COLUMN linear_project_id TEXT;
+    ALTER TABLE linear_issue_tasks ADD COLUMN linear_project_name TEXT;
+
+    CREATE INDEX idx_linear_issue_tasks_project_active
+      ON linear_issue_tasks(linear_project_id, active);
+
+    CREATE TRIGGER task_list_revision_linear_issue_insert
+    AFTER INSERT ON linear_issue_tasks BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_linear_issue_update
+    AFTER UPDATE OF linear_project_id, active ON linear_issue_tasks
+    WHEN OLD.linear_project_id IS NOT NEW.linear_project_id
+      OR OLD.active IS NOT NEW.active BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_linear_issue_delete
+    AFTER DELETE ON linear_issue_tasks BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+  `,
 ] as const;
 
 export function initializeTasksSchema(db: PluginDatabase): void {

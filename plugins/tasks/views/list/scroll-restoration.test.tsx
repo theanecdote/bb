@@ -19,11 +19,18 @@ describe("listScrollScopeKey", () => {
     sort: "manual" as const,
   };
 
-  it("distinguishes the all/active/project lists", () => {
+  it("distinguishes all, active, BB project, and Linear project lists", () => {
     const all = listScrollScopeKey(base);
     const active = listScrollScopeKey({ ...base, activeOnly: true });
     const project = listScrollScopeKey({ ...base, projectId: "proj_1" });
-    expect(new Set([all, active, project]).size).toBe(3);
+    const linearProject = listScrollScopeKey({
+      ...base,
+      linearProjectId: "linear-project-1",
+    });
+    const unassigned = listScrollScopeKey({ ...base, linearProjectId: null });
+    expect(
+      new Set([all, active, project, linearProject, unassigned]).size,
+    ).toBe(5);
   });
 
   it("ignores filter member order but reflects filter content", () => {

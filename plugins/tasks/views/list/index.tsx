@@ -39,6 +39,8 @@ import { TaskRow } from "./row.js";
 export interface ListViewProps {
   /** null renders the cross-project "All tasks" list. */
   projectId: string | null;
+  /** Present when browsing the cross-team Linear project facet. */
+  linearProject?: { id: string | null; name: string };
   /** Only tasks with agents currently working (the Active route). */
   activeOnly?: boolean;
 }
@@ -89,11 +91,19 @@ function LoadingRows() {
   );
 }
 
-export function ListView({ projectId, activeOnly = false }: ListViewProps) {
+export function ListView({
+  projectId,
+  linearProject,
+  activeOnly = false,
+}: ListViewProps) {
   const navigation = useTasksNavigation();
   const projects = useProjects();
   const { toasts, push, dismiss } = useDetailToasts();
-  const preferenceScope = listPreferenceScope(projectId, activeOnly);
+  const preferenceScope = listPreferenceScope(
+    projectId,
+    activeOnly,
+    linearProject?.id,
+  );
   const [preference, setPreference] = useState<ListPreference>(() =>
     loadListPreference(preferenceScope),
   );
@@ -142,7 +152,7 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
     return selectedLabelIds(labelOptions, filters.labelNames);
   }, [filters.labelNames, labelOptions, labels.data]);
 
-  const tasksQuery = useListTasks(projectId, activeOnly, {
+  const tasksQuery = useListTasks(projectId, linearProject?.id, activeOnly, {
     statuses: filters.statuses,
     priorities: filters.priorities,
     labelIds,
@@ -204,7 +214,13 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
   // context, so opening a task and returning (or refreshing) lands where the
   // user left off. Restore only once the real rows have loaded.
   const scrollRef = useRef<HTMLDivElement>(null);
-  const scopeKey = listScrollScopeKey({ projectId, activeOnly, filters, sort });
+  const scopeKey = listScrollScopeKey({
+    projectId,
+    linearProjectId: linearProject?.id,
+    activeOnly,
+    filters,
+    sort,
+  });
   // `useListTasks` keeps the previous scope's rows on screen while it refetches
   // and only flips `isLoading` in a later effect, so on the first render after a
   // filter/sort change the rows are stale but `isLoading` is still false. Treat
@@ -257,6 +273,10 @@ export function ListView({ projectId, activeOnly = false }: ListViewProps) {
           title="No agents working right now"
           description="Dispatch a task to an agent preset and it will show up here while it runs."
         />
+      );
+    } else if (linearProject) {
+      body = (
+        <EmptyState icon="Folder" title={`No tasks in ${linearProject.name}`} />
       );
     } else {
       body = (

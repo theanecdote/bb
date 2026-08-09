@@ -34,16 +34,19 @@ function storage(): Storage | null {
  */
 export function listScrollScopeKey(params: {
   projectId: string | null;
+  linearProjectId?: string | null;
   activeOnly: boolean;
   filters: ListFilterState;
   sort: TaskSort;
 }): string {
   const list =
-    params.projectId !== null
-      ? `project:${params.projectId}`
-      : params.activeOnly
-        ? "active"
-        : "all";
+    params.linearProjectId !== undefined
+      ? `linear:${params.linearProjectId ?? "unassigned"}`
+      : params.projectId !== null
+        ? `project:${params.projectId}`
+        : params.activeOnly
+          ? "active"
+          : "all";
   // JSON-serialize each array (sorted for order independence). Label names are
   // arbitrary user strings, so a delimiter join would let e.g. `["a,b"]` and
   // `["a","b"]` collide into the same key and restore each other's offset.
@@ -180,7 +183,11 @@ export function useListScrollRestoration(
       pending.current = null;
       return;
     }
-    const clamped = resolveRestoreTarget(saved, el.scrollHeight, el.clientHeight);
+    const clamped = resolveRestoreTarget(
+      saved,
+      el.scrollHeight,
+      el.clientHeight,
+    );
     el.scrollTop = clamped;
     lastApplied.current = clamped;
     // Keep chasing the target only if the current height can't honor it yet and
@@ -226,7 +233,9 @@ export function useListScrollRestoration(
       }
       lastOffset.current = el.scrollTop;
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => writeListScroll(scopeKey, el.scrollTop));
+      raf = requestAnimationFrame(() =>
+        writeListScroll(scopeKey, el.scrollTop),
+      );
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => {

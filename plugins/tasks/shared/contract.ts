@@ -107,6 +107,15 @@ export const projectSchema = z
   })
   .strict();
 
+export const linearProjectSchema = z
+  .object({
+    id: nonBlankStringSchema,
+    name: nonBlankStringSchema,
+    issueCount: z.number().int().nonnegative(),
+  })
+  .strict();
+export type LinearProject = z.infer<typeof linearProjectSchema>;
+
 export const taskSchema = z
   .object({
     id: idSchema,
@@ -573,6 +582,15 @@ export const tasksRpcContract = defineRpcContract({
     input: z.object({ folderId: idSchema.nullable().optional() }).strict(),
     output: z.object({ projects: z.array(projectSchema) }).strict(),
   },
+  listLinearProjects: {
+    input: z.null(),
+    output: z
+      .object({
+        projects: z.array(linearProjectSchema),
+        withoutProjectCount: z.number().int().nonnegative(),
+      })
+      .strict(),
+  },
   createTask: {
     input: z
       .object({
@@ -618,6 +636,7 @@ export const tasksRpcContract = defineRpcContract({
     input: z
       .object({
         projectId: idSchema.optional(),
+        linearProjectId: nonBlankStringSchema.nullable().optional(),
         statuses: z.array(taskStatusSchema).optional(),
         priorities: z.array(taskPrioritySchema).optional(),
         labelIds: z.array(idSchema).optional(),
