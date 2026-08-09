@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useBbNavigate, useRpc } from "@bb/plugin-sdk/app";
 import type { DelegationRpcContract } from "../../delegate/contract.js";
 import type {
+  DisplayTaskThread,
   Preset,
   TaskPullRequest,
-  TaskThread,
 } from "../../shared/contract.js";
 import {
   PR_STATE_META,
@@ -12,10 +12,7 @@ import {
   formatRelativeTime,
   isActiveThread,
 } from "./meta.js";
-import {
-  PresetDialog,
-  savePresetDraft,
-} from "../manage/preset-dialog.js";
+import { PresetDialog, savePresetDraft } from "../manage/preset-dialog.js";
 import { useTasksRpc } from "../../shell/data.js";
 import { Button } from "@bb/shared-ui/button";
 import {
@@ -27,6 +24,7 @@ import {
 } from "@bb/shared-ui/dropdown-menu";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
+import { CommentProviderAvatar } from "../activity/provider-logo.js";
 
 /**
  * PR pill on a thread card: a real link to GitHub when the thread's
@@ -53,8 +51,8 @@ function ThreadPullRequestPill({
         // color, the text stays the normal foreground.
         className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5 text-xs font-medium shadow-2xs hover:border-input"
       >
-        <Icon name={meta.icon} className={cn("size-3", meta.textClassName)} />
-        #{pullRequest.number}
+        <Icon name={meta.icon} className={cn("size-3", meta.textClassName)} />#
+        {pullRequest.number}
       </a>
     );
   }
@@ -76,17 +74,22 @@ function ThreadCard({
   pullRequest,
   pullRequestUnavailable,
 }: {
-  thread: TaskThread;
+  thread: DisplayTaskThread;
   pullRequest: TaskPullRequest | undefined;
   pullRequestUnavailable: boolean;
 }) {
   const navigate = useBbNavigate();
   const meta = THREAD_STATUS_META[thread.liveStatus];
   return (
-    <div className="mb-2 flex items-center gap-3 rounded-md border border-border bg-card px-3 py-2 shadow-2xs">
+    <div className="flex min-w-0 items-center gap-2.5 border-b border-border-hairline py-2 last:border-b-0">
+      <Icon
+        name="MessageSquare"
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+      <CommentProviderAvatar provider={thread.provider} />
       <span
         className={cn(
-          "flex shrink-0 items-center gap-1.5 text-xs font-medium",
+          "order-3 flex shrink-0 items-center gap-1.5 text-xs font-medium",
           meta.textClassName,
         )}
       >
@@ -99,7 +102,8 @@ function ThreadCard({
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium">{thread.title}</div>
         <div className="text-xs text-muted-foreground">
-          {thread.presetName} · attached {formatRelativeTime(thread.attachedAt)}
+          {thread.provider?.name ?? thread.presetName} · attached{" "}
+          {formatRelativeTime(thread.attachedAt)}
         </div>
       </div>
       <ThreadPullRequestPill
@@ -108,11 +112,12 @@ function ThreadCard({
       />
       <button
         type="button"
-        className="flex shrink-0 items-center gap-1 text-xs font-medium underline decoration-input underline-offset-2 hover:decoration-current"
+        aria-label={`Open thread ${thread.title}`}
+        title="Open thread"
+        className="order-4 flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => navigate.toThread(thread.threadId)}
       >
-        Open thread
-        <Icon name="ArrowUpRight" className="size-3" />
+        <Icon name="ArrowUpRight" className="size-3.5" />
       </button>
     </div>
   );
@@ -239,9 +244,7 @@ export function DispatchControl({
           }}
         >
           <span className="truncate">
-            {dispatching
-              ? "Dispatching…"
-              : (current?.name ?? "Dispatch")}
+            {dispatching ? "Dispatching…" : (current?.name ?? "Dispatch")}
           </span>
         </Button>
         <DropdownMenu>
@@ -281,7 +284,7 @@ export function DispatchControl({
 }
 
 export interface ThreadsSectionProps {
-  threads: TaskThread[];
+  threads: DisplayTaskThread[];
   /** Undefined while the PR lookup is in flight (cards render without pills). */
   pullRequests: TaskPullRequest[] | undefined;
   unavailableThreadIds: string[];

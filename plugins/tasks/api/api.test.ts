@@ -1014,11 +1014,13 @@ describe("Tasks RPC domain API", () => {
         {
           id: "codex",
           name: "Codex",
+          logoUrl: null,
           supportedPermissionModes: ["accept-edits", "auto", "full"],
         },
         {
           id: "claude-code",
           name: "Claude Code",
+          logoUrl: null,
           supportedPermissionModes: ["accept-edits", "auto", "full"],
         },
       ],
@@ -1107,7 +1109,15 @@ describe("Tasks RPC domain API", () => {
       titleFallback: string | null,
       updatedAt: number,
       status: string,
-    ) => ({ id, title, titleFallback, updatedAt, status });
+    ) => ({
+      id,
+      title,
+      titleFallback,
+      updatedAt,
+      status,
+      providerId: "codex",
+      projectId: "proj_current",
+    });
     const { bb, harness } = createFakePluginHost({
       pluginId: "tasks",
       sdk: {
@@ -1150,22 +1160,104 @@ describe("Tasks RPC domain API", () => {
       harness.callRpc("searchThreads", { query: "match", limit: 2 }),
     ).resolves.toEqual({
       threads: [
-        { id: "thr_new", title: "New fallback", status: "active" },
-        { id: "thr_middle", title: "Middle match", status: "error" },
+        {
+          id: "thr_new",
+          title: "New fallback",
+          status: "active",
+          provider: { id: "codex", name: "codex", logoUrl: null },
+        },
+        {
+          id: "thr_middle",
+          title: "Middle match",
+          status: "error",
+          provider: { id: "codex", name: "codex", logoUrl: null },
+        },
       ],
     });
     await expect(
-      harness.callRpc("searchThreads", { query: "" }),
+      harness.callRpc("searchThreads", {
+        query: "",
+        projectId: "proj_current",
+      }),
     ).resolves.toEqual({
       threads: [
-        { id: "thr_recent_new", title: "Recent new", status: "starting" },
-        { id: "thr_recent_old", title: "Recent old", status: "idle" },
+        {
+          id: "thr_recent_new",
+          title: "Recent new",
+          status: "starting",
+          provider: { id: "codex", name: "codex", logoUrl: null },
+        },
+        {
+          id: "thr_recent_old",
+          title: "Recent old",
+          status: "idle",
+          provider: { id: "codex", name: "codex", logoUrl: null },
+        },
       ],
     });
     expect(harness.sdk.callsTo("threads.search")).toEqual([
       [{ query: "match", limitPerGroup: "10" }],
     ]);
-    expect(harness.sdk.callsTo("threads.list")).toEqual([[{ limit: 10 }]]);
+    expect(harness.sdk.callsTo("threads.list")).toEqual([
+      [{ limit: 10, projectId: "proj_current" }],
+    ]);
+    await harness.dispose();
+  });
+
+  it("projects attached threads with their live provider identity", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "tasks",
+      sdk: {
+        threads: {
+          get: async () =>
+            makeThreadResponse({
+              id: "thr_worker",
+              providerId: "codex",
+              status: "active",
+            }),
+        },
+        providers: {
+          list: async () => [
+            {
+              id: "codex",
+              displayName: "Codex",
+              logoUrl: null,
+              capabilities: { supportedPermissionModes: ["accept-edits"] },
+            },
+          ],
+        },
+      },
+    });
+    const store = createStore(bb.storage.database());
+    const project = store.tasks.createProject({
+      name: "Projection",
+      prefix: "PRJ",
+      color: "blue",
+    });
+    const task = store.tasks.createTask({
+      projectId: project.id,
+      title: "Show worker",
+    });
+    store.tasks.upsertTaskThread({
+      taskId: task.id,
+      threadId: "thr_worker",
+      presetName: "Worker",
+      title: "Worker thread",
+      liveStatus: "working",
+    });
+    registerTasksApi(bb, store);
+
+    const result = await harness.callRpc("listTaskThreads", {
+      taskId: task.id,
+    });
+    expect(result.taskThreads[0]).toMatchObject({
+      threadId: "thr_worker",
+      provider: { id: "codex", name: "Codex", logoUrl: null },
+    });
+    expect(harness.sdk.callsTo("threads.get")).toEqual([
+      [{ threadId: "thr_worker" }],
+    ]);
+    expect(harness.sdk.callsTo("providers.list")).toEqual([[]]);
     await harness.dispose();
   });
 

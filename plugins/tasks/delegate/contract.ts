@@ -176,6 +176,52 @@ export const delegationRpcContract = defineRpcContract({
     input: z.object({ taskId: idSchema, threadId: threadIdSchema }).strict(),
     output: z.object({ threadId: threadIdSchema }).strict(),
   },
+  taskThreadsAttachMany: {
+    input: z
+      .object({
+        taskIds: taskIdsSchema,
+        threadId: threadIdSchema,
+        bbProjectId: z.string().startsWith("proj_"),
+        expectedViewerId: z.string().min(1).nullable(),
+      })
+      .strict(),
+    output: z
+      .object({
+        results: z.array(
+          z.discriminatedUnion("ok", [
+            z
+              .object({
+                ok: z.literal(true),
+                taskId: idSchema,
+                threadId: threadIdSchema,
+                claimed: z.boolean(),
+              })
+              .strict(),
+            z
+              .object({
+                ok: z.literal(false),
+                taskId: idSchema,
+                error: z
+                  .object({
+                    code: z.enum([
+                      "task_not_found",
+                      "thread_ineligible",
+                      "inactive_mapping",
+                      "viewer_changed",
+                      "linear_write_failed",
+                      "rate_limited",
+                    ]),
+                    message: z.string(),
+                    retryAt: z.string().optional(),
+                  })
+                  .strict(),
+              })
+              .strict(),
+          ]),
+        ),
+      })
+      .strict(),
+  },
 });
 
 export type DelegationRpcContract = typeof delegationRpcContract;

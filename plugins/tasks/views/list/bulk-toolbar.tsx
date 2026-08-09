@@ -1,13 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRpc } from "@bb/plugin-sdk/app";
+import { useBbContext, useRpc } from "@bb/plugin-sdk/app";
 import type { DelegationRpcContract } from "../../delegate/contract.js";
-import type { Preset, Task } from "../../shared/contract.js";
+import type { CommentProvider, Preset, Task } from "../../shared/contract.js";
 import { useTasksQuery, useTasksRpc } from "../../shell/data.js";
 import { ConfirmDialog } from "../../components/confirm-dialog.js";
 import { PresetDialog, savePresetDraft } from "../manage/preset-dialog.js";
+import { CommentProviderAvatar } from "../activity/provider-logo.js";
 import { Button } from "@bb/shared-ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@bb/shared-ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@bb/shared-ui/dropdown-menu";
+import { Icon } from "@bb/shared-ui/icon";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@bb/shared-ui/tooltip";
+import { cn } from "@bb/shared-ui/lib/utils";
 
 export type BulkAction = "assign" | "start";
+type AgentMode = "new" | "existing";
 
 type PendingInvocation = {
   fingerprint: string;
@@ -20,6 +44,56 @@ function isAmbiguousTransportFailure(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /network|transport|disconnect|timeout|connection|failed to fetch/i.test(
     message,
+  );
+}
+
+function failureSummary(
+  results: readonly { ok: boolean; error?: { code: string } }[],
+): string {
+  const failures = results.filter((result) => !result.ok);
+  const byCode = new Map<string, number>();
+  for (const result of failures) {
+    const code = result.error?.code ?? "failed";
+    byCode.set(code, (byCode.get(code) ?? 0) + 1);
+  }
+  return [...byCode]
+    .map(([code, count]) => `${count} ${code.replaceAll("_", " ")}`)
+    .join(", ");
+}
+
+function ProviderRow({
+  provider,
+  title,
+  subtitle,
+  selected,
+  onClick,
+}: {
+  provider: CommentProvider;
+  title: string;
+  subtitle: string;
+  selected: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      onClick={onClick}
+      className={cn(
+        "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring",
+        selected && "bg-secondary",
+      )}
+    >
+      <CommentProviderAvatar provider={provider} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{title}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {subtitle}
+        </span>
+      </span>
+      {selected ? <Icon name="Check" className="size-4 shrink-0" /> : null}
+    </button>
   );
 }
 
@@ -38,6 +112,7 @@ export function BulkToolbar({
 }) {
   const delegationRpc = useRpc<DelegationRpcContract>();
   const tasksRpc = useTasksRpc();
+  const { projectId: currentBbProjectId } = useBbContext();
   const projects = useTasksQuery(
     async (rpc) => (await rpc.call("listBbProjects")).bbProjects,
     ["projects:changed"],
@@ -46,31 +121,43 @@ export function BulkToolbar({
     async (rpc) => (await rpc.call("listPresets")).presets,
     ["projects:changed"],
   );
+  const providers = useTasksQuery(
+    async (rpc) => (await rpc.call("listProviders", {})).providers,
+    ["projects:changed"],
+  );
+  const [threadQuery, setThreadQuery] = useState("");
+  const threads = useTasksQuery(
+    async (rpc) =>
+      (
+        await rpc.call("searchThreads", {
+          query: threadQuery.trim(),
+          limit: 10,
+          ...(currentBbProjectId ? { projectId: currentBbProjectId } : {}),
+        })
+      ).threads,
+    ["threads:changed"],
+    [currentBbProjectId, threadQuery],
+  );
   const linearStatus = useTasksQuery(
     async (rpc) => rpc.call("linearStatus", null),
     ["linear:changed"],
   );
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentMode, setAgentMode] = useState<AgentMode>("new");
+  const [targetOpen, setTargetOpen] = useState(false);
   const [projectId, setProjectId] = useState("");
   const [presetId, setPresetId] = useState("");
+  const [threadId, setThreadId] = useState("");
   const [command, setCommand] = useState("");
-  const [confirming, setConfirming] = useState<BulkAction | null>(null);
-  const [confirmingTarget, setConfirmingTarget] = useState(false);
+  const [confirmAssignOnly, setConfirmAssignOnly] = useState(false);
   const [running, setRunning] = useState(false);
   const [createPresetKey, setCreatePresetKey] = useState<number | null>(null);
   const pendingInvocation = useRef<PendingInvocation | null>(null);
-  const focusedRequestedAction = useRef<BulkAction | null>(null);
-  const presetSelectRef = useRef<HTMLSelectElement>(null);
   const viewerId = linearStatus.data?.viewerId;
   const viewerLabel =
     linearStatus.data?.viewerDisplayName ??
     linearStatus.data?.viewerName ??
     viewerId;
-  const viewerIdentityReady = Boolean(
-    !linearStatus.isLoading &&
-    linearStatus.error === null &&
-    viewerId?.trim() &&
-    viewerLabel?.trim(),
-  );
   const counts = useMemo(
     () => ({
       writable: tasks.filter((task) => task.linearSource?.active).length,
@@ -78,106 +165,60 @@ export function BulkToolbar({
         (task) => task.linearSource && !task.linearSource.active,
       ).length,
       local: tasks.filter((task) => !task.linearSource).length,
-      reassigned: tasks.filter(
-        (task) =>
-          task.linearSource?.active &&
-          task.linearSource.assignee !== null &&
-          task.linearSource.assignee.id !== viewerId,
-      ).length,
-      unassigned: tasks.filter(
-        (task) =>
-          task.linearSource?.active && task.linearSource.assignee === null,
-      ).length,
     }),
-    [tasks, viewerId],
+    [tasks],
   );
-  const targetNeedsViewerIdentity = counts.writable > 0;
-  const canSetTarget = !targetNeedsViewerIdentity || viewerIdentityReady;
-  const canAssign = !targetNeedsViewerIdentity || viewerIdentityReady;
-  const project = projects.data?.find((item) => item.id === projectId);
+  const needsViewer = counts.writable > 0;
+  const viewerReady = Boolean(
+    !needsViewer ||
+    (!linearStatus.isLoading &&
+      linearStatus.error === null &&
+      viewerId?.trim() &&
+      viewerLabel?.trim()),
+  );
+  const providerById = useMemo(
+    () =>
+      new Map(
+        (providers.data ?? []).map((provider) => [
+          provider.id,
+          {
+            id: provider.id,
+            name: provider.name,
+            logoUrl: provider.logoUrl,
+          },
+        ]),
+      ),
+    [providers.data],
+  );
   const preset = presets.data?.find((item) => item.id === presetId);
+  const selectedThread = threads.data?.find((item) => item.id === threadId);
+
   useEffect(() => {
-    if (!canSetTarget) setConfirmingTarget(false);
-  }, [canSetTarget]);
+    if (viewerReady) return;
+    setAgentOpen(false);
+    setTargetOpen(false);
+    setConfirmAssignOnly(false);
+  }, [viewerReady]);
   useEffect(() => {
-    if (!canAssign) setConfirming(null);
-  }, [canAssign]);
-  useEffect(() => {
-    if (!requestedAction) {
-      focusedRequestedAction.current = null;
-      return;
+    if (!requestedAction) return;
+    if (requestedAction === "assign") setConfirmAssignOnly(true);
+    else {
+      setAgentMode("new");
+      if (presets.data?.length === 0) setCreatePresetKey(Date.now());
+      else setAgentOpen(true);
     }
-    const loadedPresets = presets.data;
-    if (requestedAction === "start") {
-      if (loadedPresets === undefined) return;
-      if (loadedPresets.length === 0) {
-        setCreatePresetKey(Date.now());
-        onRequestedActionHandled?.();
-        return;
-      }
-      if (!preset) {
-        if (focusedRequestedAction.current !== requestedAction) {
-          focusedRequestedAction.current = requestedAction;
-          presetSelectRef.current?.focus();
-        }
-        return;
-      }
-    }
-    setConfirming(requestedAction);
     onRequestedActionHandled?.();
-  }, [requestedAction, onRequestedActionHandled, preset, presets.data]);
+  }, [onRequestedActionHandled, presets.data, requestedAction]);
 
-  const updateExecutionTargets = async (clear: boolean) => {
-    if (tasks.length > 25) return;
-    if (!clear && !canSetTarget) return;
-    setRunning(true);
-    try {
-      if (clear) {
-        await delegationRpc.call("executionTargetsClear", {
-          taskIds: tasks.map((task) => task.id),
-        });
-        onComplete(`Cleared ${tasks.length} task overrides`);
-      } else if (projectId) {
-        const response = await delegationRpc.call("executionTargetsSet", {
-          taskIds: tasks.map((task) => task.id),
-          bbProjectId: projectId,
-          expectedViewerId: targetNeedsViewerIdentity ? viewerId! : null,
-        });
-        const successes = response.results.filter((result) => result.ok);
-        const failures = response.results.filter((result) => !result.ok);
-        const ownership = (value: "claimed" | "unchanged" | "local") =>
-          successes.filter((result) => result.ownership === value).length;
-        const failureSummary = failures
-          .map((result) =>
-            result.error.code === "viewer_changed"
-              ? "Linear viewer changed; review and confirm again"
-              : result.error.code === "rate_limited" && result.error.retryAt
-                ? `${result.error.message} (retry at ${result.error.retryAt})`
-                : result.error.message,
-          )
-          .join("; ");
-        onComplete(
-          `${ownership("claimed")} claimed, ${ownership("unchanged")} unchanged, ${ownership("local")} local${failureSummary ? `; ${failures.length} failed: ${failureSummary}` : ""}`,
-          failures.length > 0,
-        );
-      }
-    } catch (error) {
-      onComplete(error instanceof Error ? error.message : String(error), true);
-    } finally {
-      setRunning(false);
-    }
-  };
-
-  const submit = async (action: BulkAction) => {
-    if (tasks.length > 25) return;
-    if (action === "start" && !preset) return;
+  const submitNew = async (assignOnly: boolean) => {
+    if (tasks.length > 25 || (!assignOnly && !preset) || !viewerReady) return;
     const payload = {
       taskIds: tasks.map((task) => task.id),
-      start: action === "start",
-      expectedViewerId: targetNeedsViewerIdentity ? viewerId! : null,
-      ...(action === "start" ? { presetId: preset!.id } : {}),
+      start: !assignOnly,
+      expectedViewerId: needsViewer ? viewerId! : null,
+      ...(!assignOnly ? { presetId: preset!.id } : {}),
       ...(projectId ? { bbProjectId: projectId } : {}),
-      ...(action === "start" && command.trim()
+      ...(!assignOnly && command.trim()
         ? { extraInstructions: command.trim() }
         : {}),
     };
@@ -200,19 +241,14 @@ export function BulkToolbar({
       });
       pendingInvocation.current = null;
       const succeeded = response.results.filter((result) => result.ok).length;
-      const failures = response.results.filter((result) => !result.ok);
-      const byCode = new Map<string, number>();
-      for (const result of failures)
-        byCode.set(result.error.code, (byCode.get(result.error.code) ?? 0) + 1);
-      const detail = [...byCode]
-        .map(([code, count]) => `${count} ${code.replaceAll("_", " ")}`)
-        .join(", ");
-      const verb = action === "start" ? "started" : "assigned";
+      const detail = failureSummary(response.results);
       onComplete(
-        `${succeeded} ${verb}${detail ? `; ${detail}` : ""}`,
-        failures.length > 0,
+        `${succeeded} ${assignOnly ? "assigned" : "started"}${detail ? `; ${detail}` : ""}`,
+        detail.length > 0,
       );
-      if (failures.length === 0) onClear();
+      if (!detail) onClear();
+      setAgentOpen(false);
+      setConfirmAssignOnly(false);
     } catch (error) {
       pendingInvocation.current = isAmbiguousTransportFailure(error)
         ? { fingerprint, id: invocationId, ambiguous: true }
@@ -223,147 +259,355 @@ export function BulkToolbar({
     }
   };
 
-  const viewer = viewerLabel ?? "the authenticated Linear viewer";
-  const action = confirming;
+  const attachExisting = async () => {
+    if (
+      tasks.length > 25 ||
+      !selectedThread ||
+      !currentBbProjectId ||
+      !viewerReady
+    )
+      return;
+    setRunning(true);
+    try {
+      const response = await delegationRpc.call("taskThreadsAttachMany", {
+        taskIds: tasks.map((task) => task.id),
+        threadId: selectedThread.id,
+        bbProjectId: currentBbProjectId,
+        expectedViewerId: needsViewer ? viewerId! : null,
+      });
+      const succeeded = response.results.filter((result) => result.ok).length;
+      const detail = failureSummary(response.results);
+      onComplete(
+        `${succeeded} attached${detail ? `; ${detail}` : ""}`,
+        detail.length > 0,
+      );
+      if (!detail) onClear();
+      setAgentOpen(false);
+    } catch (error) {
+      onComplete(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const updateExecutionTargets = async (clear: boolean) => {
+    if (tasks.length > 25 || (!clear && (!projectId || !viewerReady))) return;
+    setRunning(true);
+    try {
+      if (clear) {
+        await delegationRpc.call("executionTargetsClear", {
+          taskIds: tasks.map((task) => task.id),
+        });
+        onComplete(`Cleared ${tasks.length} task overrides`);
+      } else {
+        const response = await delegationRpc.call("executionTargetsSet", {
+          taskIds: tasks.map((task) => task.id),
+          bbProjectId: projectId,
+          expectedViewerId: needsViewer ? viewerId! : null,
+        });
+        const successes = response.results.filter((result) => result.ok);
+        const failures = response.results.filter((result) => !result.ok);
+        const ownership = (value: "claimed" | "unchanged" | "local") =>
+          successes.filter((result) => result.ownership === value).length;
+        const detail = failures
+          .map((result) => result.error.message)
+          .join("; ");
+        onComplete(
+          `${ownership("claimed")} claimed, ${ownership("unchanged")} unchanged, ${ownership("local")} local${detail ? `; ${failures.length} failed: ${detail}` : ""}`,
+          failures.length > 0,
+        );
+        setTargetOpen(false);
+      }
+    } catch (error) {
+      onComplete(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const ownershipLine = needsViewer
+    ? `${counts.writable} Linear issue${counts.writable === 1 ? "" : "s"} → ${viewerLabel ?? "authenticated viewer"}`
+    : `${counts.local} local task${counts.local === 1 ? "" : "s"}`;
+
   return (
     <>
-      <div
-        role="toolbar"
-        aria-label="Bulk task actions"
-        className="flex flex-wrap items-end gap-2 border-b border-border-hairline bg-background px-3.5 py-2"
-      >
-        <strong className="flex h-7 items-center self-end text-sm tabular-nums">
-          {tasks.length} selected
-        </strong>
-        <label className="inline-flex flex-col gap-1 text-xs text-muted-foreground">
-          Set BB project
+      <TooltipProvider delayDuration={250}>
+        <div
+          role="toolbar"
+          aria-label="Bulk task actions"
+          className="flex min-h-10 items-center gap-2 border-b border-border-hairline bg-background px-3.5 py-1.5"
+        >
+          <strong className="min-w-0 flex-1 truncate text-sm tabular-nums sm:flex-none">
+            {tasks.length} selected
+          </strong>
+          <Button
+            size="sm"
+            className="min-w-0 gap-1.5 px-2.5"
+            disabled={running || tasks.length > 25 || !viewerReady}
+            onClick={() => setAgentOpen(true)}
+          >
+            <Icon name="AiContentGenerator01" className="size-3.5 shrink-0" />
+            <span className="truncate">Assign agent</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="hidden gap-1.5 px-2.5 min-[430px]:inline-flex"
+            disabled={running || tasks.length > 25 || !viewerReady}
+            onClick={() => setTargetOpen(true)}
+          >
+            <Icon name="Folder" className="size-3.5" />
+            Set project
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="More bulk actions"
+              >
+                <Icon name="MoreHorizontal" className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                className="min-[430px]:hidden"
+                onSelect={() => setTargetOpen(true)}
+              >
+                <Icon name="Folder" className="size-4" /> Set project
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setConfirmAssignOnly(true)}>
+                <Icon name="Check" className="size-4" /> Assign without agent
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => void updateExecutionTargets(true)}
+              >
+                <Icon name="RotateCcw" className="size-4" /> Clear project
+                targets
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setCreatePresetKey(Date.now())}>
+                <Icon name="Plus" className="size-4" /> Create agent preset
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="Clear selection"
+                onClick={onClear}
+              >
+                <Icon name="X" className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Clear selection</TooltipContent>
+          </Tooltip>
+        </div>
+      </TooltipProvider>
+
+      <Dialog open={agentOpen} onOpenChange={setAgentOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Assign agent to {tasks.length} selected</DialogTitle>
+          </DialogHeader>
+          <div className="flex rounded-md bg-muted p-1" role="tablist">
+            {(["new", "existing"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="tab"
+                aria-selected={agentMode === mode}
+                onClick={() => setAgentMode(mode)}
+                className={cn(
+                  "h-7 flex-1 rounded px-2 text-sm font-medium",
+                  agentMode === mode && "bg-background shadow-xs",
+                )}
+              >
+                {mode === "new" ? "New thread" : "Existing thread"}
+              </button>
+            ))}
+          </div>
+          {agentMode === "new" ? (
+            <div className="space-y-3">
+              <div
+                role="listbox"
+                aria-label="Agent presets"
+                className="max-h-56 space-y-1 overflow-y-auto"
+              >
+                {(presets.data ?? []).map((item: Preset) => (
+                  <ProviderRow
+                    key={item.id}
+                    provider={
+                      providerById.get(item.providerId) ?? {
+                        id: item.providerId,
+                        name: item.providerId,
+                        logoUrl: null,
+                      }
+                    }
+                    title={item.name}
+                    subtitle={item.modelId}
+                    selected={item.id === presetId}
+                    onClick={() => setPresetId(item.id)}
+                  />
+                ))}
+                {presets.data?.length === 0 ? (
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => setCreatePresetKey(Date.now())}
+                  >
+                    <Icon name="Plus" className="size-4" /> Create preset
+                  </Button>
+                ) : null}
+              </div>
+              <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+                Instructions
+                <textarea
+                  aria-label="Instructions"
+                  maxLength={8000}
+                  rows={3}
+                  value={command}
+                  onChange={(event) => setCommand(event.target.value)}
+                  className="block w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground"
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <label className="relative block">
+                <Icon
+                  name="Search"
+                  className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <input
+                  type="search"
+                  aria-label="Search threads"
+                  placeholder="Search threads..."
+                  value={threadQuery}
+                  onChange={(event) => setThreadQuery(event.target.value)}
+                  className="h-8 w-full rounded-md border border-input bg-background pl-8 pr-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </label>
+              <div
+                role="listbox"
+                aria-label="Eligible threads"
+                className="max-h-64 space-y-1 overflow-y-auto"
+              >
+                {currentBbProjectId === null ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    Select a BB project first.
+                  </p>
+                ) : (threads.data ?? []).length === 0 ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    No matching threads.
+                  </p>
+                ) : (
+                  threads.data?.map((thread) => (
+                    <button
+                      key={thread.id}
+                      type="button"
+                      role="option"
+                      aria-selected={thread.id === threadId}
+                      onClick={() => setThreadId(thread.id)}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring",
+                        thread.id === threadId && "bg-secondary",
+                      )}
+                    >
+                      <Icon
+                        name="MessageSquare"
+                        className="size-4 shrink-0 text-muted-foreground"
+                      />
+                      <CommentProviderAvatar provider={thread.provider} />
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                        {thread.title}
+                      </span>
+                      <span className="shrink-0 text-xs capitalize text-muted-foreground">
+                        {thread.status}
+                      </span>
+                      {thread.id === threadId ? (
+                        <Icon name="Check" className="size-4 shrink-0" />
+                      ) : null}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+          <div className="text-xs text-muted-foreground">
+            {ownershipLine}
+            {counts.inactive ? ` · ${counts.inactive} inactive` : ""}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setAgentOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={
+                running ||
+                !viewerReady ||
+                (agentMode === "new"
+                  ? !preset
+                  : !selectedThread || !currentBbProjectId)
+              }
+              onClick={() =>
+                agentMode === "new"
+                  ? void submitNew(false)
+                  : void attachExisting()
+              }
+            >
+              {running
+                ? "Assigning…"
+                : agentMode === "new"
+                  ? "Assign & start"
+                  : "Attach thread"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={targetOpen} onOpenChange={setTargetOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Set project for {tasks.length} selected</DialogTitle>
+          </DialogHeader>
           <select
             aria-label="Set BB project"
             value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-            className="h-7 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+            onChange={(event) => setProjectId(event.target.value)}
+            className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm"
           >
-            <option value="">Resolved per task</option>
+            <option value="">Choose project…</option>
             {projects.data?.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name}
               </option>
             ))}
           </select>
-        </label>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={running || !projectId || tasks.length > 25 || !canSetTarget}
-          onClick={() => {
-            if (canSetTarget) setConfirmingTarget(true);
-          }}
-        >
-          Save target
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={running || tasks.length > 25}
-          onClick={() => void updateExecutionTargets(true)}
-        >
-          Clear targets
-        </Button>
-        {presets.data?.length === 0 ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setCreatePresetKey(Date.now())}
-          >
-            Add a preset…
-          </Button>
-        ) : (
-          <label className="inline-flex flex-col gap-1 text-xs text-muted-foreground">
-            Agent
-            <select
-              ref={presetSelectRef}
-              aria-label="Agent preset"
-              value={presetId}
-              onChange={(e) => setPresetId(e.target.value)}
-              className="h-7 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+          <div className="text-xs text-muted-foreground">{ownershipLine}</div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setTargetOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={running || !projectId || !viewerReady}
+              onClick={() => void updateExecutionTargets(false)}
             >
-              <option value="">Choose preset…</option>
-              {presets.data?.map((item: Preset) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label className="inline-flex min-w-48 flex-1 flex-col gap-1 text-xs text-muted-foreground">
-          Command
-          <textarea
-            aria-label="Command"
-            maxLength={8000}
-            rows={1}
-            value={command}
-            onChange={(e) => setCommand(e.target.value)}
-            className="block min-h-7 w-full resize-y rounded-md border border-input bg-background px-2 py-1 text-sm text-foreground"
-          />
-        </label>
-        <Button
-          size="sm"
-          disabled={running || tasks.length > 25 || !canAssign}
-          onClick={() => {
-            if (canAssign) setConfirming("assign");
-          }}
-        >
-          Assign
-        </Button>
-        <Button
-          size="sm"
-          disabled={running || !preset || tasks.length > 25 || !canAssign}
-          onClick={() => {
-            if (canAssign) setConfirming("start");
-          }}
-        >
-          {running ? "Working…" : "Assign & start"}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onClear}>
-          Clear
-        </Button>
-      </div>
+              Set project
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <ConfirmDialog
-        open={confirmingTarget}
-        onOpenChange={setConfirmingTarget}
-        title={`Set execution target for ${tasks.length} tasks?`}
-        confirmLabel="Set target"
-        onConfirm={() => void updateExecutionTargets(false)}
-        description={`${counts.writable} writable mapped Linear issues will be reassigned to ${viewer}; ${counts.reassigned} currently have another owner and ${counts.unassigned} are unassigned. ${counts.local} local tasks have no Linear ownership changes. ${counts.inactive} inactive mappings cannot be claimed and may return a typed failure. Project: ${project?.name ?? "unknown"}.`}
-      />
-      <ConfirmDialog
-        open={action !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirming(null);
-        }}
-        title={`${action === "start" ? "Assign and start" : "Assign"} ${tasks.length} tasks?`}
-        confirmLabel={action === "start" ? "Assign & start" : "Assign"}
-        onConfirm={() => {
-          if (action && canAssign) void submit(action);
-        }}
-        description={
-          <span className="space-y-2">
-            <span className="block">
-              {counts.writable} mapped writable Linear issues will be assigned
-              to {viewer}; {counts.reassigned} currently have another owner.{" "}
-              {counts.local} local tasks are unaffected upstream;{" "}
-              {counts.inactive} inactive mappings will be reported individually
-              and do not block safe tasks.
-            </span>
-            <span className="block">
-              Project: {project?.name ?? "each task’s resolved target"}.{" "}
-              {action === "start"
-                ? `Agent: ${preset ? `${preset.name} (${preset.providerId})` : "none"}. Command: ${command.trim() || "none"}.`
-                : "No agent will be started; agent and command fields are not sent."}
-            </span>
-          </span>
-        }
+        open={confirmAssignOnly}
+        onOpenChange={setConfirmAssignOnly}
+        title={`Assign ${tasks.length} tasks without an agent?`}
+        confirmLabel="Assign"
+        onConfirm={() => void submitNew(true)}
+        description={`${ownershipLine}. No BB thread will be attached.`}
       />
       {createPresetKey !== null ? (
         <PresetDialog

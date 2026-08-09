@@ -885,6 +885,112 @@ export function handlers(
       publishTasksChanged(bb, task.id, task.projectId);
       return { threadId: thread.id };
     },
+
+    async taskThreadsAttachMany(input) {
+      type AttachResult = z.infer<
+        typeof delegationRpcContract.taskThreadsAttachMany.output
+      >["results"][number];
+      const results: AttachResult[] = [];
+      let thread: SdkThread;
+      try {
+        thread = await bb.sdk.threads.get({ threadId: input.threadId });
+        if (
+          thread.projectId !== input.bbProjectId ||
+          thread.deletedAt !== null ||
+          thread.archivedAt !== null ||
+          thread.visibility !== "visible"
+        )
+          throw new Error("Thread is not eligible for this BB project");
+      } catch (error) {
+        return {
+          results: input.taskIds.map((taskId) => ({
+            ok: false as const,
+            taskId,
+            error: {
+              code: "thread_ineligible" as const,
+              message:
+                error instanceof Error
+                  ? error.message
+                  : "Thread is not eligible for this BB project",
+            },
+          })),
+        };
+      }
+      const title = (
+        thread.title ??
+        thread.titleFallback ??
+        "Untitled thread"
+      ).slice(0, MAX_DELEGATED_THREAD_TITLE_LENGTH);
+      let rateLimited: { retryAt?: string } | undefined;
+      for (const [index, taskId] of input.taskIds.entries()) {
+        if (rateLimited) {
+          results[index] = {
+            ok: false,
+            taskId,
+            error: {
+              code: "rate_limited",
+              message: "Linear is rate limited",
+              ...(rateLimited.retryAt ? { retryAt: rateLimited.retryAt } : {}),
+            },
+          };
+          continue;
+        }
+        try {
+          const task = requireTask(store.tasks, taskId);
+          const source = store.linearSources([task.id]).get(task.id);
+          if (source && !source.active)
+            throw new DelegationError(
+              "inactive_mapping",
+              "This task has an inactive historical Linear mapping",
+            );
+          const claim = await mutations?.claimTask(
+            task.id,
+            input.expectedViewerId,
+          );
+          store.tasks.upsertTaskThread({
+            taskId: task.id,
+            threadId: thread.id,
+            presetName: MANUAL_PRESET_NAME,
+            title,
+            liveStatus: taskThreadLiveStatus(thread),
+          });
+          publishThreadsChanged(bb, task.id);
+          publishTasksChanged(bb, task.id, task.projectId);
+          results[index] = {
+            ok: true,
+            taskId,
+            threadId: thread.id,
+            claimed: claim?.claimed ?? false,
+          };
+        } catch (error) {
+          const isRateLimit =
+            error instanceof LinearMutationError &&
+            error.code === "linear_rate_limited";
+          if (isRateLimit)
+            rateLimited = error.retryAt ? { retryAt: error.retryAt } : {};
+          results[index] = {
+            ok: false,
+            taskId,
+            error: {
+              code: isRateLimit
+                ? "rate_limited"
+                : error instanceof LinearViewerChangedError
+                  ? "viewer_changed"
+                  : error instanceof DelegationError
+                    ? "inactive_mapping"
+                    : error instanceof LinearMutationError
+                      ? "linear_write_failed"
+                      : "task_not_found",
+              message: error instanceof Error ? error.message : "Attach failed",
+              ...(error instanceof LinearMutationError && error.retryAt
+                ? { retryAt: error.retryAt }
+                : {}),
+            },
+          };
+        }
+      }
+      return { results };
+    },
   };
 }
 

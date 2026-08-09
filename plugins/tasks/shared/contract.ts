@@ -261,6 +261,12 @@ export const taskThreadSchema = z
   })
   .strict();
 
+export const displayTaskThreadSchema = taskThreadSchema
+  .extend({
+    provider: commentProviderSchema.nullable(),
+  })
+  .strict();
+
 /**
  * A GitHub pull request associated with a task through an attached thread's
  * environment (the branch the delegated agent pushed). Assembled server-side
@@ -794,7 +800,9 @@ export const tasksRpcContract = defineRpcContract({
   },
   listTaskThreads: {
     input: z.object({ taskId: idSchema }).strict(),
-    output: z.object({ taskThreads: z.array(taskThreadSchema) }).strict(),
+    output: z
+      .object({ taskThreads: z.array(displayTaskThreadSchema) })
+      .strict(),
   },
   // Pull requests reached through the task's attached threads, deduplicated
   // by URL. Threads whose PR lookup failed (deleted thread, gh missing or
@@ -870,6 +878,7 @@ export const tasksRpcContract = defineRpcContract({
             .object({
               id: z.string(),
               name: z.string(),
+              logoUrl: z.string().nullable(),
               supportedPermissionModes: z.array(presetPermissionModeSchema),
             })
             .strict(),
@@ -909,6 +918,7 @@ export const tasksRpcContract = defineRpcContract({
       .object({
         query: z.string(),
         limit: z.number().int().positive().optional(),
+        projectId: z.string().startsWith("proj_").optional(),
       })
       .strict(),
     output: z
@@ -919,6 +929,7 @@ export const tasksRpcContract = defineRpcContract({
               id: z.string(),
               title: z.string(),
               status: threadSearchStatusSchema,
+              provider: commentProviderSchema,
             })
             .strict(),
         ),
@@ -972,6 +983,7 @@ export type CommentProvider = z.infer<typeof commentProviderSchema>;
 export type DisplayComment = z.infer<typeof displayCommentSchema>;
 export type Attachment = z.infer<typeof attachmentSchema>;
 export type TaskThread = z.infer<typeof taskThreadSchema>;
+export type DisplayTaskThread = z.infer<typeof displayTaskThreadSchema>;
 export type TaskPullRequest = z.infer<typeof taskPullRequestSchema>;
 export type Preset = z.infer<typeof presetSchema>;
 export type TasksDomainError = z.infer<typeof tasksDomainErrorSchema>;

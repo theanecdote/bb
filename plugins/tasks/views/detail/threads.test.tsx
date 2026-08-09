@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "@bb/plugin-sdk/testing/app";
 
@@ -53,6 +53,7 @@ function taskThreadRow(id: string, threadId: string, title: string) {
     presetName: "Attached",
     title,
     liveStatus: "working",
+    provider: { id: "codex", name: "Codex", logoUrl: null },
     attachedAt: "2026-07-15T00:00:00.000Z",
     updatedAt: "2026-07-15T00:00:00.000Z",
   };
@@ -134,6 +135,12 @@ describe("task detail pull request pills", () => {
     expect(link.target).toBe("_blank");
     expect(link.rel).toContain("noopener");
     expect(link.textContent).toContain("#12");
+    expect(slot.getByRole("img", { name: "Codex" })).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: "Open thread Worker" }));
+    expect(slot.navigateCalls).toContainEqual({
+      method: "toThread",
+      threadId: "thr_worker000",
+    });
   });
 
   it("marks threads whose PR lookup failed and stays quiet otherwise", async () => {
