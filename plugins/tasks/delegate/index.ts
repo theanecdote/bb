@@ -68,7 +68,10 @@ export interface SeedPromptInput {
   recentComments: readonly Comment[];
   presetInstructions: string;
   extraInstructions?: string;
-  executionTarget?: { bbProjectId: string; source: "task" | "tracker_project" };
+  executionTarget?: {
+    bbProjectId: string;
+    source: "task" | "linear_project" | "tracker_project";
+  };
 }
 
 type DelegateManyResult = z.infer<
@@ -80,7 +83,7 @@ interface PreparedDelegation {
   project: Project;
   preset: Preset | null;
   bbProjectId: string;
-  targetSource: "task" | "tracker_project";
+  targetSource: "task" | "linear_project" | "tracker_project";
   environment: SpawnEnvironment | null;
   execution: z.infer<typeof presetExecutionSchema> | null;
   prompt: string | null;
@@ -361,9 +364,16 @@ export function handlers(
         "inactive_mapping",
         "This task has an inactive historical Linear mapping",
       );
-    const ownTarget =
-      input.bbProjectId ?? store.executionTargets([task.id]).get(task.id);
-    const bbProjectId = ownTarget ?? requireLinkedBbProject(project);
+    const resolvedTarget = store
+      .resolvedExecutionTargets([task.id])
+      .get(task.id);
+    const bbProjectId =
+      input.bbProjectId ??
+      resolvedTarget?.bbProjectId ??
+      requireLinkedBbProject(project);
+    const targetSource = input.bbProjectId
+      ? "task"
+      : (resolvedTarget?.source ?? "tracker_project");
     if (!input.availableProjectIds.has(bbProjectId))
       throw new DelegationError(
         "spawn_target_invalid",
@@ -375,7 +385,7 @@ export function handlers(
         project,
         preset: null,
         bbProjectId,
-        targetSource: ownTarget ? "task" : "tracker_project",
+        targetSource,
         environment: null,
         execution: null,
         prompt: null,
@@ -398,7 +408,7 @@ export function handlers(
       project,
       preset,
       bbProjectId,
-      targetSource: ownTarget ? "task" : "tracker_project",
+      targetSource,
       environment,
       execution,
       title: delegatedThreadTitle(task),
@@ -412,7 +422,7 @@ export function handlers(
         extraInstructions: input.extraInstructions,
         executionTarget: {
           bbProjectId,
-          source: ownTarget ? "task" : "tracker_project",
+          source: targetSource,
         },
       }),
     };
@@ -521,7 +531,7 @@ export function handlers(
     async delegate(input) {
       const task = requireTask(store.tasks, input.taskId);
       const project = requireProject(store.tasks, task.projectId);
-      if (!store.executionTargets([task.id]).has(task.id))
+      if (!store.resolvedExecutionTargets([task.id]).get(task.id))
         requireLinkedBbProject(project);
       const projects = await bb.sdk.projects.list({ includePersonal: true });
       const prepared = await preflight({

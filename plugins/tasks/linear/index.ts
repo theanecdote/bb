@@ -93,6 +93,7 @@ export function registerLinearIntegration(
     client: getClientSnapshot,
     mappings,
     store,
+    listBbProjects: () => bb.sdk.projects.list({ includePersonal: true }),
     isCurrentSnapshot: (snapshot) => clientSnapshots.isCurrent(snapshot),
     publishProjectChanged: (id) => publishProjectsChanged(bb, id),
     publishTaskChanged: (taskId, projectId) =>

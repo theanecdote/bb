@@ -74,6 +74,12 @@ function ExecutionTargetControl({
     linearStatus.data?.viewerName ??
     viewerId;
   const activeMapped = task.linearSource?.active === true;
+  const targetSourceLabel =
+    target?.source === "task"
+      ? "task override"
+      : target?.source === "linear_project"
+        ? "matched Linear project"
+        : "tracker-project fallback";
   const canSetTarget =
     !activeMapped ||
     Boolean(
@@ -129,8 +135,8 @@ function ExecutionTargetControl({
       <div className="font-medium">Execution target</div>
       <p className="mt-1 text-muted-foreground">
         {target
-          ? `${targetName ?? target.bbProjectId} — ${target.source === "task" ? "task override" : "tracker-project fallback"}`
-          : "No task override or tracker-project fallback"}
+          ? `${targetName ?? target.bbProjectId} — ${targetSourceLabel}`
+          : "No task override, matched Linear project, or tracker-project fallback"}
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <select

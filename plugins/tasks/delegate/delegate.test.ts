@@ -50,6 +50,79 @@ function createTestPreset(
 }
 
 describe("task delegation", () => {
+  it("delegates through a matched Linear project without claiming ownership", async () => {
+    const spawn = vi.fn(async () => ({ id: "thr_linear_target" }));
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "tasks-linear",
+      sdk: {
+        projects: {
+          list: async () => [{ id: "proj_linear" }],
+        },
+        threads: {
+          spawn,
+          get: async () =>
+            makeThreadResponse({ id: "thr_linear_target", status: "starting" }),
+        },
+      },
+    });
+    const database = bb.storage.database();
+    const store = createStore(database);
+    const mappings = createLinearMappingStore(database);
+    const project = store.tasks.createProject({
+      name: "Tracker",
+      prefix: "LIN",
+      color: "blue",
+    });
+    const task = store.tasks.createTask({
+      projectId: project.id,
+      title: "Use matched project",
+    });
+    mappings.upsertTeamMapping({
+      linearTeamId: "team-linear-target",
+      projectId: project.id,
+      teamKey: "LIN",
+      teamName: "Tracker",
+    });
+    mappings.replaceLinearProjects([
+      {
+        id: "linear-product",
+        name: "Product",
+        icon: null,
+        color: "#5e6ad2",
+      },
+    ]);
+    mappings.replaceLinearProjectExecutionTargets([
+      { linearProjectId: "linear-product", bbProjectId: "proj_linear" },
+    ]);
+    mappings.upsertIssueMapping({
+      linearIssueId: "issue-linear-target",
+      taskId: task.id,
+      linearTeamId: "team-linear-target",
+      identifier: "LIN-1",
+      url: "https://linear.app/acme/issue/LIN-1",
+      linearStateId: "todo",
+      linearUpdatedAt: "2026-08-09T00:00:00.000Z",
+      linearProjectId: "linear-product",
+      linearProjectName: "Product",
+      active: true,
+      assignee: null,
+    });
+    registerDelegation(bb, store);
+    const preset = createTestPreset(store);
+
+    await expect(
+      harness.callRpc("delegate", { taskId: task.id, presetId: preset.id }),
+    ).resolves.toEqual({ threadId: "thr_linear_target" });
+    expect(spawn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "proj_linear",
+        prompt: expect.stringContaining("Target source: linear_project"),
+      }),
+    );
+    expect(store.executionTargets([task.id])).toEqual(new Map());
+    await harness.dispose();
+  });
+
   it("recovers safely when mapped workflow lookup fails after spawn", async () => {
     const { bb, harness } = createFakePluginHost({
       pluginId: "tasks-linear",

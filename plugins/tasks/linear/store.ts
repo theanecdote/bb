@@ -44,6 +44,11 @@ export interface LinearProjectCatalogEntry {
   color: string;
 }
 
+export interface LinearProjectExecutionTarget {
+  linearProjectId: string;
+  bbProjectId: string;
+}
+
 export interface LinearLabelCatalogEntry {
   id: string;
   name: string;
@@ -120,6 +125,11 @@ interface ProjectCatalogRow {
   name: string;
   icon: string | null;
   color: string;
+}
+
+interface ProjectExecutionTargetRow {
+  linear_project_id: string;
+  bb_project_id: string;
 }
 
 interface LabelCatalogRow {
@@ -279,6 +289,22 @@ export function createLinearMappingStore(db: PluginDatabase) {
   const insertProject = db.prepare<[string, string, string | null, string]>(`
     INSERT INTO linear_projects (linear_project_id, name, icon, color)
     VALUES (?, ?, ?, ?)
+  `);
+  const deleteProjectExecutionTargets = db.prepare(
+    "DELETE FROM linear_project_execution_targets",
+  );
+  const listProjectExecutionTargets = db.prepare<
+    [],
+    ProjectExecutionTargetRow
+  >(`
+    SELECT linear_project_id, bb_project_id
+    FROM linear_project_execution_targets
+    ORDER BY linear_project_id
+  `);
+  const insertProjectExecutionTarget = db.prepare<[string, string]>(`
+    INSERT INTO linear_project_execution_targets (
+      linear_project_id, bb_project_id
+    ) VALUES (?, ?)
   `);
   const deactivateLabels = db.prepare("UPDATE linear_labels SET active = 0");
   const upsertLabelCatalog = db.prepare<
@@ -481,6 +507,35 @@ export function createLinearMappingStore(db: PluginDatabase) {
           project.color,
         );
       return true;
+    },
+    replaceLinearProjectExecutionTargets(
+      targets: readonly LinearProjectExecutionTarget[],
+    ) {
+      const current = listProjectExecutionTargets.all().map((row) => ({
+        linearProjectId: row.linear_project_id,
+        bbProjectId: row.bb_project_id,
+      }));
+      const next = [...targets].sort((left, right) =>
+        left.linearProjectId < right.linearProjectId
+          ? -1
+          : left.linearProjectId > right.linearProjectId
+            ? 1
+            : 0,
+      );
+      if (JSON.stringify(current) === JSON.stringify(next)) return false;
+      deleteProjectExecutionTargets.run();
+      for (const target of next)
+        insertProjectExecutionTarget.run(
+          target.linearProjectId,
+          target.bbProjectId,
+        );
+      return true;
+    },
+    listLinearProjectExecutionTargets() {
+      return listProjectExecutionTargets.all().map((row) => ({
+        linearProjectId: row.linear_project_id,
+        bbProjectId: row.bb_project_id,
+      }));
     },
     replaceLinearLabels(labels: readonly LinearLabelCatalogEntry[]) {
       deactivateLabels.run();

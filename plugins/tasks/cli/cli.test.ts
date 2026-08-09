@@ -304,6 +304,7 @@ describe("bb tasks CLI", () => {
     const { bb, harness } = createFakePluginHost({
       pluginId: "tasks",
       settings: { linearApiKey: secret },
+      sdk: { projects: { list: async () => [] } },
     });
     await plugin(bb);
 
@@ -835,6 +836,54 @@ describe("bb tasks CLI", () => {
       exitCode: 0,
       stdout: expect.stringContaining("execution-target set"),
     });
+
+    const database = bb.storage.database();
+    const store = createStore(database);
+    const mappings = createLinearMappingStore(database);
+    const tracker = store.tasks
+      .listProjects()
+      .find((project) => project.prefix === "TGT")!;
+    const mappedTask = store.tasks.getTaskByKey("TGT-1")!;
+    mappings.upsertTeamMapping({
+      linearTeamId: "team-cli-target",
+      projectId: tracker.id,
+      teamKey: "TGT",
+      teamName: "Targets",
+    });
+    mappings.replaceLinearProjects([
+      {
+        id: "linear-cli-project",
+        name: "Product",
+        icon: null,
+        color: "#5e6ad2",
+      },
+    ]);
+    mappings.replaceLinearProjectExecutionTargets([
+      {
+        linearProjectId: "linear-cli-project",
+        bbProjectId: "proj_linear",
+      },
+    ]);
+    mappings.upsertIssueMapping({
+      linearIssueId: "issue-cli-target",
+      taskId: mappedTask.id,
+      linearTeamId: "team-cli-target",
+      identifier: "TGT-1",
+      url: "https://linear.app/acme/issue/TGT-1",
+      linearStateId: "todo",
+      linearUpdatedAt: "2026-08-09T00:00:00.000Z",
+      linearProjectId: "linear-cli-project",
+      linearProjectName: "Product",
+      active: true,
+      assignee: null,
+    });
+    expect(
+      JSON.parse(
+        stdout(
+          await harness.runCli(["execution-target", "list", "TGT-1", "--json"]),
+        ),
+      ).results[0].target,
+    ).toEqual({ bbProjectId: "proj_linear", source: "linear_project" });
 
     await harness.dispose();
   });

@@ -417,6 +417,26 @@ const MIGRATIONS = [
       UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
     END;
   `,
+  `
+    CREATE TABLE linear_project_execution_targets (
+      linear_project_id TEXT PRIMARY KEY
+        REFERENCES linear_projects(linear_project_id) ON DELETE CASCADE,
+      bb_project_id TEXT NOT NULL CHECK (bb_project_id GLOB 'proj_*')
+    );
+
+    CREATE TRIGGER task_list_revision_linear_project_targets_insert
+    AFTER INSERT ON linear_project_execution_targets BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_linear_project_targets_update
+    AFTER UPDATE ON linear_project_execution_targets BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_linear_project_targets_delete
+    AFTER DELETE ON linear_project_execution_targets BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+  `,
 ] as const;
 
 export function initializeTasksSchema(db: PluginDatabase): void {

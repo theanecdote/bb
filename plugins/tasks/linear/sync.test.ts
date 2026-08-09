@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "../api/index.js";
 import { DEFAULT_COLOR } from "../shared/project-metadata.js";
 import { createLinearMappingStore } from "./store.js";
-import { createLinearSyncService } from "./sync.js";
+import {
+  createLinearSyncService,
+  matchLinearProjectsToBbProjects,
+} from "./sync.js";
 import { LinearApiError, LinearRequestCanceled } from "./client.js";
 import type { LinearClient, LinearIssue } from "./types.js";
 
@@ -81,10 +84,14 @@ function setup(active: LinearIssue[] = [issue()]) {
   const taskEvents = vi.fn(),
     projectEvents = vi.fn(),
     warn = vi.fn();
+  const listBbProjects = vi.fn(
+    async () => [] as { id: string; name: string }[],
+  );
   const service = createLinearSyncService({
     client,
     mappings,
     store,
+    listBbProjects,
     warn,
     publishTaskChanged: taskEvents,
     publishProjectChanged: projectEvents,
@@ -96,11 +103,49 @@ function setup(active: LinearIssue[] = [issue()]) {
     mappings,
     client,
     service,
+    listBbProjects,
     taskEvents,
     projectEvents,
     warn,
   };
 }
+
+describe("Linear project exact name matching", () => {
+  it("matches case-insensitively without changing other characters", () => {
+    expect(
+      matchLinearProjectsToBbProjects(
+        [
+          { id: "linear-1", name: "CAFÉ" },
+          { id: "linear-2", name: "Product" },
+          { id: "linear-3", name: "Product " },
+          { id: "linear-4", name: "Cafe\u0301" },
+        ],
+        [
+          { id: "proj_cafe", name: "café" },
+          { id: "proj_product", name: "product" },
+        ],
+      ),
+    ).toEqual([
+      { linearProjectId: "linear-1", bbProjectId: "proj_cafe" },
+      { linearProjectId: "linear-2", bbProjectId: "proj_product" },
+    ]);
+  });
+
+  it("does not match absent or duplicate case-folded BB project names", () => {
+    expect(
+      matchLinearProjectsToBbProjects(
+        [
+          { id: "linear-1", name: "Duplicate" },
+          { id: "linear-2", name: "Missing" },
+        ],
+        [
+          { id: "proj_one", name: "duplicate" },
+          { id: "proj_two", name: "DUPLICATE" },
+        ],
+      ),
+    ).toEqual([]);
+  });
+});
 
 describe("Linear projection and reconciliation", () => {
   it("imports active project issues that are not assigned to the viewer", async () => {
@@ -483,6 +528,7 @@ describe("Linear projection and reconciliation", () => {
       client: h.client,
       mappings: h.mappings,
       store: h.store,
+      listBbProjects: h.listBbProjects,
     });
     expect(recreated.getStatus()).toMatchObject({
       lastSuccessfulSyncAt: success,
@@ -494,6 +540,50 @@ describe("Linear projection and reconciliation", () => {
     });
   });
 
+  it("refreshes derived targets on sync without changing task overrides", async () => {
+    const active = [
+      issue({ project: { id: "linear-product", name: "Product" } }),
+    ];
+    const h = setup(active);
+    const transaction = vi.spyOn(h.store, "transaction");
+    h.listBbProjects.mockImplementationOnce(async () => {
+      expect(transaction).not.toHaveBeenCalled();
+      return [{ id: "proj_product", name: "product" }];
+    });
+
+    expect((await h.service.sync()).ok).toBe(true);
+    expect(h.client.updateIssue).not.toHaveBeenCalled();
+    const task = h.store.tasks.listTasks()[0]!;
+    const tracker = h.store.tasks.getProject(task.projectId)!;
+    h.store.tasks.updateProject(tracker.id, {
+      linkedBbProjectId: "proj_tracker",
+    });
+    expect(h.store.resolvedExecutionTargets([task.id]).get(task.id)).toEqual({
+      bbProjectId: "proj_product",
+      source: "linear_project",
+    });
+
+    h.store.setExecutionTarget(task.id, "proj_override");
+    h.listBbProjects.mockResolvedValue([
+      { id: "proj_product", name: "Renamed product" },
+    ]);
+    expect((await h.service.sync()).ok).toBe(true);
+    expect(h.store.executionTargets([task.id]).get(task.id)).toBe(
+      "proj_override",
+    );
+    expect(h.store.resolvedExecutionTargets([task.id]).get(task.id)).toEqual({
+      bbProjectId: "proj_override",
+      source: "task",
+    });
+
+    h.store.setExecutionTarget(task.id, null);
+    expect(h.store.resolvedExecutionTargets([task.id]).get(task.id)).toEqual({
+      bbProjectId: "proj_tracker",
+      source: "tracker_project",
+    });
+    expect(h.listBbProjects).toHaveBeenCalledTimes(2);
+  });
+
   it("persists viewer identity and key fingerprint for status after service recreation", async () => {
     const h = setup([]);
     const service = createLinearSyncService({
@@ -503,6 +593,7 @@ describe("Linear projection and reconciliation", () => {
       }),
       mappings: h.mappings,
       store: h.store,
+      listBbProjects: h.listBbProjects,
     });
     await service.sync();
 
@@ -518,6 +609,7 @@ describe("Linear projection and reconciliation", () => {
       client: h.client,
       mappings: reloadedMappings,
       store: h.store,
+      listBbProjects: h.listBbProjects,
     });
     expect(recreated.getStatus()).toMatchObject({
       viewerId: "viewer",
@@ -560,6 +652,7 @@ describe("Linear projection and reconciliation", () => {
       client: async () => selected,
       mappings: h.mappings,
       store: h.store,
+      listBbProjects: h.listBbProjects,
     });
     const flight = service.sync(controller.signal);
     await vi.waitFor(() =>
@@ -597,6 +690,7 @@ describe("Linear projection and reconciliation", () => {
         snapshot.generation === currentGeneration,
       mappings: h.mappings,
       store: h.store,
+      listBbProjects: h.listBbProjects,
     });
 
     const oldFlight = service.sync();
@@ -642,6 +736,7 @@ describe("Linear projection and reconciliation", () => {
         snapshot.generation === currentGeneration,
       mappings: h.mappings,
       store: h.store,
+      listBbProjects: h.listBbProjects,
       warn: h.warn,
     });
 

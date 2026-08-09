@@ -761,9 +761,10 @@ describe("tasks app shell", () => {
     expect(slot.queryByRole("link", { name: "Open in Linear" })).toBeNull();
   });
 
-  it("renders task overrides and tracker-project execution target fallbacks distinctly", async () => {
+  it("renders task overrides, matched Linear projects, and tracker-project fallbacks distinctly", async () => {
     const bbProjects = [
       { id: "bb-project-override", name: "Override workspace" },
+      { id: "bb-project-linear", name: "Linear workspace" },
       { id: "bb-project-fallback", name: "Tracker workspace" },
     ];
     const task = {
@@ -805,7 +806,7 @@ describe("tasks app shell", () => {
     const fallbackTask = {
       ...task,
       executionTarget: {
-        bbProjectId: bbProjects[1]!.id,
+        bbProjectId: bbProjects[2]!.id,
         source: "tracker_project" as const,
       },
     };
@@ -818,6 +819,25 @@ describe("tasks app shell", () => {
       await slot.findByText("Tracker workspace — tracker-project fallback"),
     ).toBeTruthy();
     expect(slot.queryByRole("button", { name: "Clear override" })).toBeNull();
+    slot.lifecycle.unmount();
+
+    const linearTask = {
+      ...task,
+      executionTarget: {
+        bbProjectId: bbProjects[1]!.id,
+        source: "linear_project" as const,
+      },
+    };
+    slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "task/TSK-4" },
+      { rpc: detailRpc(linearTask) },
+    );
+    expect(
+      await slot.findByText("Linear workspace — matched Linear project"),
+    ).toBeTruthy();
+    expect(slot.queryByRole("button", { name: "Clear override" })).toBeNull();
+    slot.lifecycle.unmount();
   });
 
   it("clears a task override and renders the fallback after task invalidation", async () => {

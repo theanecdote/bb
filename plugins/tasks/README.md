@@ -100,8 +100,12 @@ than traversing an inconsistent snapshot.
 
 ## Agents, delegation, and presets
 
-Delegation resolves a task-level BB project first and the tracker-project link
-as fallback. Open a task, choose
+Delegation resolves a task-level BB project override first, an automatically
+matched Linear project second, and the tracker-project link as fallback. Linear
+projects match only when exactly one available BB project has the same name,
+ignoring case only; whitespace and all other characters must match. The mapping
+is refreshed on every successful sync, so BB project renames and deletions are
+reconciled. Open a task, choose
 **Delegate**, select a preset, and optionally add instructions. A preset
 defines the provider, model, reasoning level, permission mode, and reusable
 instructions. Presets are user-defined, so create the worker profiles your team
@@ -187,8 +191,9 @@ uses polling only: do not expose a webhook or public share.
 
 Linear is authoritative for mapped issue status, title, description, priority,
 and due date. Mapped projects are import-only, so tasks cannot be created in
-them locally. Before delegating, set a task-level execution target or link its
-tracker project to the correct BB project as the fallback. Linear sub-issues are
+them locally. Automatic name matching never claims Linear ownership or changes
+upstream data. Set a task-level execution target to override the automatic
+match, or link its tracker project to a BB project as the final fallback. Linear sub-issues are
 flattened into independent BB tasks. Labels and subtasks remain local.
 Attachments on mapped tasks or their comments are rejected, as are user
 comments containing BB attachment URLs. Ordinary user comments are written to

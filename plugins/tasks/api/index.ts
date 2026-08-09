@@ -151,16 +151,21 @@ export function createStore(
           {
             task_id: string;
             override_project_id: string | null;
+            linear_project_id: string | null;
             fallback_project_id: string | null;
           }
         >(
           `
           SELECT t.id AS task_id,
                  et.bb_project_id AS override_project_id,
+                 lpet.bb_project_id AS linear_project_id,
                  p.linked_bb_project_id AS fallback_project_id
           FROM tasks t
           JOIN projects p ON p.id = t.project_id
           LEFT JOIN task_execution_targets et ON et.task_id = t.id
+          LEFT JOIN linear_issue_tasks lit ON lit.task_id = t.id
+          LEFT JOIN linear_project_execution_targets lpet
+            ON lpet.linear_project_id = lit.linear_project_id
           WHERE t.id IN (${taskIds.map(() => "?").join(",")})
         `,
         )
@@ -170,12 +175,17 @@ export function createStore(
           row.task_id,
           row.override_project_id
             ? { bbProjectId: row.override_project_id, source: "task" }
-            : row.fallback_project_id
+            : row.linear_project_id
               ? {
-                  bbProjectId: row.fallback_project_id,
-                  source: "tracker_project",
+                  bbProjectId: row.linear_project_id,
+                  source: "linear_project",
                 }
-              : null,
+              : row.fallback_project_id
+                ? {
+                    bbProjectId: row.fallback_project_id,
+                    source: "tracker_project",
+                  }
+                : null,
         );
       }
       return result;

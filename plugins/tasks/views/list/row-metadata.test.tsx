@@ -107,6 +107,7 @@ function renderList(fixture: ListFixture) {
         listBbProjects: () => ({
           bbProjects: [
             { id: "proj_override", name: "Override workspace" },
+            { id: "proj_linear", name: "Linear workspace" },
             { id: "proj_fallback", name: "Fallback workspace" },
           ],
         }),
@@ -188,7 +189,7 @@ describe("list-row Active chip", () => {
 });
 
 describe("list-row metadata rail", () => {
-  it("renders task overrides and tracker-project fallbacks with source titles", async () => {
+  it("renders all execution target sources with source titles", async () => {
     const overridden = {
       ...task(1),
       executionTarget: {
@@ -203,7 +204,14 @@ describe("list-row metadata rail", () => {
         source: "tracker_project" as const,
       },
     };
-    const { slot } = renderList({ tasks: [overridden, fallback] });
+    const linear = {
+      ...task(3),
+      executionTarget: {
+        bbProjectId: "proj_linear",
+        source: "linear_project" as const,
+      },
+    };
+    const { slot } = renderList({ tasks: [overridden, linear, fallback] });
     await slot.findByText("TSK-1");
 
     expect(
@@ -212,6 +220,9 @@ describe("list-row metadata rail", () => {
     expect(
       slot.getByTitle("Execution target (tracker project)").textContent,
     ).toBe("Fallback workspace");
+    expect(
+      slot.getByTitle("Execution target (Linear project)").textContent,
+    ).toBe("Linear workspace");
   });
 
   it("fetches no comment/attachment data and renders no counts", async () => {

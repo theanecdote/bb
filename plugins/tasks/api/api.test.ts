@@ -314,7 +314,9 @@ describe("Tasks RPC domain API", () => {
 
   it("hydrates multiple task execution targets through one batched store call", async () => {
     const { bb, harness } = createFakePluginHost({ pluginId: "tasks" });
-    const store = createStore(bb.storage.database());
+    const database = bb.storage.database();
+    const store = createStore(database);
+    const mappings = createLinearMappingStore(database);
     const project = store.tasks.createProject({
       name: "Targets",
       prefix: "TGT",
@@ -329,7 +331,44 @@ describe("Tasks RPC domain API", () => {
       projectId: project.id,
       title: "Fallback",
     });
+    const linear = store.tasks.createTask({
+      projectId: project.id,
+      title: "Linear project",
+    });
     store.setExecutionTarget(overridden.id, "proj_override");
+    mappings.upsertTeamMapping({
+      linearTeamId: "team-targets",
+      projectId: project.id,
+      teamKey: "TGT",
+      teamName: "Targets",
+    });
+    mappings.replaceLinearProjects([
+      {
+        id: "linear-project",
+        name: "Product",
+        icon: null,
+        color: "#5e6ad2",
+      },
+    ]);
+    mappings.replaceLinearProjectExecutionTargets([
+      {
+        linearProjectId: "linear-project",
+        bbProjectId: "proj_linear",
+      },
+    ]);
+    mappings.upsertIssueMapping({
+      linearIssueId: "issue-linear-target",
+      taskId: linear.id,
+      linearTeamId: "team-targets",
+      identifier: "TGT-3",
+      url: "https://linear.app/acme/issue/TGT-3",
+      linearStateId: "todo",
+      linearUpdatedAt: "2026-08-09T00:00:00.000Z",
+      linearProjectId: "linear-project",
+      linearProjectName: "Product",
+      active: true,
+      assignee: null,
+    });
     const resolvedExecutionTargets = vi.spyOn(
       store,
       "resolvedExecutionTargets",
@@ -343,7 +382,7 @@ describe("Tasks RPC domain API", () => {
     if (!result.ok) throw new Error(result.error.message);
     expect(resolvedExecutionTargets).toHaveBeenCalledOnce();
     expect(new Set(resolvedExecutionTargets.mock.calls[0]![0])).toEqual(
-      new Set([overridden.id, fallback.id]),
+      new Set([overridden.id, fallback.id, linear.id]),
     );
     expect(result.tasks).toEqual(
       expect.arrayContaining([
@@ -359,6 +398,13 @@ describe("Tasks RPC domain API", () => {
           executionTarget: {
             bbProjectId: "proj_fallback",
             source: "tracker_project",
+          },
+        }),
+        expect.objectContaining({
+          id: linear.id,
+          executionTarget: {
+            bbProjectId: "proj_linear",
+            source: "linear_project",
           },
         }),
       ]),
