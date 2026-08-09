@@ -6,7 +6,8 @@ import type {
   PluginTransport,
   Task,
 } from "../../shared/contract.js";
-import { useBbNavigate } from "@bb/plugin-sdk/app";
+import { useBbNavigate, useRpc } from "@bb/plugin-sdk/app";
+import type { DelegationRpcContract } from "../../delegate/contract.js";
 import {
   listAllTasks,
   useMentionItems,
@@ -31,6 +32,7 @@ import { ThreadsSection } from "./threads.js";
 import { DetailToasts, useDetailToasts } from "./toast.js";
 import { Icon } from "@bb/shared-ui/icon";
 import { Skeleton } from "@bb/shared-ui/skeleton";
+import { Button } from "@bb/shared-ui/button";
 
 export interface DetailViewProps {
   /** Task key like TSK-4 (not the ULID). */
@@ -41,6 +43,88 @@ const DESCRIPTION_SAVE_DELAY_MS = 800;
 const LINEAR_DESCRIPTION_SAVE_DELAY_MS = 10_000;
 /** Poll cadence for PR state while any attached PR is still open or draft. */
 const ACTIVE_PULL_REQUEST_REFRESH_MS = 60_000;
+
+function ExecutionTargetControl({
+  task,
+  onError,
+}: {
+  task: Task;
+  onError: (message: string) => void;
+}) {
+  const rpc = useRpc<DelegationRpcContract>();
+  const projects = useTasksQuery(
+    async (query) => (await query.call("listBbProjects")).bbProjects,
+    ["projects:changed"],
+  );
+  const [selected, setSelected] = useState("");
+  const [busy, setBusy] = useState(false);
+  const target = task.executionTarget;
+  const targetName = projects.data?.find(
+    (project) => project.id === target?.bbProjectId,
+  )?.name;
+  const mutate = async (clear: boolean) => {
+    setBusy(true);
+    try {
+      if (clear) {
+        await rpc.call("executionTargetsClear", { taskIds: [task.id] });
+      } else if (selected) {
+        await rpc.call("executionTargetsSet", {
+          taskIds: [task.id],
+          bbProjectId: selected,
+        });
+      }
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section
+      aria-label="Execution target"
+      className="mb-4 rounded-md border border-border p-3 text-xs"
+    >
+      <div className="font-medium">Execution target</div>
+      <p className="mt-1 text-muted-foreground">
+        {target
+          ? `${targetName ?? target.bbProjectId} — ${target.source === "task" ? "task override" : "tracker-project fallback"}`
+          : "No task override or tracker-project fallback"}
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <select
+          aria-label="Execution target project"
+          value={selected}
+          onChange={(event) => setSelected(event.target.value)}
+          className="h-7 rounded-md border border-input bg-background px-2 text-sm"
+        >
+          <option value="">Choose BB project…</option>
+          {projects.data?.map((project) => (
+            <option key={project.id} value={project.id}>
+              Set override: {project.name}
+            </option>
+          ))}
+        </select>
+        <Button
+          size="sm"
+          disabled={busy || !selected}
+          onClick={() => void mutate(false)}
+        >
+          Set override
+        </Button>
+        {target?.source === "task" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void mutate(true)}
+          >
+            Clear override
+          </Button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
 
 function LinearRelations({
   relations,
@@ -517,6 +601,11 @@ function TaskDetail({
           <LinearRelations
             relations={linearRelations.data ?? []}
             onOpenTask={(taskKey) => navigation.go({ kind: "task", taskKey })}
+          />
+
+          <ExecutionTargetControl
+            task={task}
+            onError={(message) => push("error", message)}
           />
 
           <InlineProperties

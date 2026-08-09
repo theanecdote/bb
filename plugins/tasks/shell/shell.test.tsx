@@ -757,6 +757,174 @@ describe("tasks app shell", () => {
     expect(slot.queryByRole("link", { name: "Open in Linear" })).toBeNull();
   });
 
+  it("renders task overrides and tracker-project execution target fallbacks distinctly", async () => {
+    const bbProjects = [
+      { id: "bb-project-override", name: "Override workspace" },
+      { id: "bb-project-fallback", name: "Tracker workspace" },
+    ];
+    const task = {
+      ...pagerTask("TSK-4", "todo", 1),
+      title: "Targeted task",
+      description: "",
+      labelIds: [],
+      executionTarget: {
+        bbProjectId: bbProjects[0]!.id,
+        source: "task" as const,
+      },
+    };
+    const detailRpc = (currentTask: typeof task) =>
+      seededRpc({
+        getTaskByKey: () => ({ task: currentTask }),
+        listTasks: () => ({ ok: true, tasks: [currentTask] }),
+        listLabels: () => ({ labels: [] }),
+        listAttachments: () => ({ attachments: [] }),
+        listTaskThreads: () => ({ taskThreads: [] }),
+        listTaskPullRequests: () => ({
+          pullRequests: [],
+          unavailableThreadIds: [],
+        }),
+        listComments: () => ({ comments: [] }),
+        listBbProjects: () => ({ bbProjects }),
+      });
+
+    let slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "task/TSK-4" },
+      { rpc: detailRpc(task) },
+    );
+    expect(
+      await slot.findByText("Override workspace — task override"),
+    ).toBeTruthy();
+    expect(slot.getByRole("button", { name: "Clear override" })).toBeTruthy();
+    slot.lifecycle.unmount();
+
+    const fallbackTask = {
+      ...task,
+      executionTarget: {
+        bbProjectId: bbProjects[1]!.id,
+        source: "tracker_project" as const,
+      },
+    };
+    slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "task/TSK-4" },
+      { rpc: detailRpc(fallbackTask) },
+    );
+    expect(
+      await slot.findByText("Tracker workspace — tracker-project fallback"),
+    ).toBeTruthy();
+    expect(slot.queryByRole("button", { name: "Clear override" })).toBeNull();
+  });
+
+  it("clears a task override and renders the fallback after task invalidation", async () => {
+    const bbProject = { id: "bb-project-1", name: "Tasks workspace" };
+    const baseTask = {
+      ...pagerTask("TSK-4", "todo", 1),
+      title: "Targeted task",
+      description: "",
+      labelIds: [],
+    };
+    let currentTask = {
+      ...baseTask,
+      executionTarget: {
+        bbProjectId: bbProject.id,
+        source: "task" as const,
+      },
+    };
+    const clear = vi.fn(async () => ({ cleared: 1 }));
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "task/TSK-4" },
+      {
+        rpc: seededRpc({
+          getTaskByKey: () => ({ task: currentTask }),
+          listTasks: () => ({ ok: true, tasks: [currentTask] }),
+          listLabels: () => ({ labels: [] }),
+          listAttachments: () => ({ attachments: [] }),
+          listTaskThreads: () => ({ taskThreads: [] }),
+          listTaskPullRequests: () => ({
+            pullRequests: [],
+            unavailableThreadIds: [],
+          }),
+          listComments: () => ({ comments: [] }),
+          listBbProjects: () => ({ bbProjects: [bbProject] }),
+          executionTargetsClear: clear,
+        }),
+      },
+    );
+    fireEvent.click(
+      await slot.findByRole("button", { name: "Clear override" }),
+    );
+    await waitFor(() =>
+      expect(clear).toHaveBeenCalledWith({ taskIds: [baseTask.id] }),
+    );
+
+    currentTask = {
+      ...baseTask,
+      executionTarget: {
+        bbProjectId: bbProject.id,
+        source: "tracker_project" as const,
+      },
+    };
+    await slot.emitRealtime("tasks:changed", { taskId: baseTask.id });
+    expect(
+      await slot.findByText("Tasks workspace — tracker-project fallback"),
+    ).toBeTruthy();
+    expect(slot.queryByRole("button", { name: "Clear override" })).toBeNull();
+  });
+
+  it("shows detail error toasts when setting or clearing an override fails", async () => {
+    const bbProject = { id: "bb-project-1", name: "Tasks workspace" };
+    const task = {
+      ...pagerTask("TSK-4", "todo", 1),
+      title: "Targeted task",
+      description: "",
+      labelIds: [],
+      executionTarget: {
+        bbProjectId: bbProject.id,
+        source: "task" as const,
+      },
+    };
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "task/TSK-4" },
+      {
+        rpc: seededRpc({
+          getTaskByKey: () => ({ task }),
+          listTasks: () => ({ ok: true, tasks: [task] }),
+          listLabels: () => ({ labels: [] }),
+          listAttachments: () => ({ attachments: [] }),
+          listTaskThreads: () => ({ taskThreads: [] }),
+          listTaskPullRequests: () => ({
+            pullRequests: [],
+            unavailableThreadIds: [],
+          }),
+          listComments: () => ({ comments: [] }),
+          listBbProjects: () => ({ bbProjects: [bbProject] }),
+          executionTargetsSet: async () => {
+            throw new Error("Could not set execution target");
+          },
+          executionTargetsClear: async () => {
+            throw new Error("Could not clear execution target");
+          },
+        }),
+      },
+    );
+    fireEvent.change(
+      await slot.findByRole("combobox", { name: "Execution target project" }),
+      { target: { value: bbProject.id } },
+    );
+    fireEvent.click(slot.getByRole("button", { name: "Set override" }));
+    expect(
+      await slot.findByText("Could not set execution target"),
+    ).toBeTruthy();
+
+    fireEvent.click(slot.getByRole("button", { name: "Clear override" }));
+    expect(
+      await slot.findByText("Could not clear execution target"),
+    ).toBeTruthy();
+  });
+
   it("shows the empty state and opens the New project dialog", async () => {
     const slot = renderSlot(
       app.navPanels[0]!,

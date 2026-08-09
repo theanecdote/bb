@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Label } from "../../shared/contract.js";
 import { useProjects } from "../../shell/data.js";
 import { useTasksNavigation } from "../../shell/routes.js";
@@ -36,6 +36,9 @@ import { editedTasks, matchesFilters } from "./optimistic.js";
 import { useListTaskEdits } from "./use-task-edits.js";
 import { TaskRow } from "./row.js";
 import { BulkToolbar, type BulkAction } from "./bulk-toolbar.js";
+import { hasOpenOverlay, isEditableTarget } from "../../shell/keyboard.js";
+
+const MAX_BULK_TASKS = 25;
 
 export interface ListViewProps {
   /** null renders the cross-project "All tasks" list. */
@@ -133,7 +136,8 @@ export function ListView({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const selectionAnchor = useRef<string | null>(null);
   const hoveredTaskId = useRef<string | null>(null);
-  const [requestedBulkAction, setRequestedBulkAction] = useState<BulkAction | null>(null);
+  const [requestedBulkAction, setRequestedBulkAction] =
+    useState<BulkAction | null>(null);
 
   const labelProjectIds = useMemo(
     () =>
@@ -215,6 +219,33 @@ export function ListView({
     () => groups.flatMap((group) => group.tasks.map((task) => task.id)),
     [groups],
   );
+  const toggleSelection = useCallback(
+    (id: string, range: boolean) => {
+      const ordered = renderedTaskIds;
+      setSelectedIds((current) => {
+        const next = new Set(current);
+        if (range && selectionAnchor.current) {
+          const indexes = [
+            ordered.indexOf(selectionAnchor.current),
+            ordered.indexOf(id),
+          ];
+          if (indexes.every((index) => index >= 0)) {
+            const [a, b] = indexes.sort((x, y) => x - y);
+            for (const rangeId of ordered.slice(a, b + 1)) {
+              if (next.has(rangeId)) continue;
+              if (next.size >= MAX_BULK_TASKS) break;
+              next.add(rangeId);
+            }
+          } else if (next.has(id)) next.delete(id);
+          else if (next.size < MAX_BULK_TASKS) next.add(id);
+        } else if (next.has(id)) next.delete(id);
+        else if (next.size < MAX_BULK_TASKS) next.add(id);
+        return next;
+      });
+      selectionAnchor.current = id;
+    },
+    [renderedTaskIds],
+  );
   useEffect(() => {
     const visible = new Set((displayTasks ?? []).map((task) => task.id));
     setSelectedIds((current) => {
@@ -224,32 +255,38 @@ export function ListView({
   }, [displayTasks]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        isEditableTarget(event.target) ||
+        hasOpenOverlay()
+      )
+        return;
       if (event.key === "Escape" && selectedIds.size) {
         setSelectedIds(new Set());
+        setRequestedBulkAction(null);
         selectionAnchor.current = null;
       }
-      if (event.key.toLowerCase() !== "x" || event.ctrlKey || event.metaKey || event.altKey) return;
-      const row = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-task-id]");
+      if (
+        event.key.toLowerCase() !== "x" ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      )
+        return;
+      const row = (
+        document.activeElement as HTMLElement | null
+      )?.closest<HTMLElement>("[data-task-id]");
       const id = row?.dataset.taskId ?? hoveredTaskId.current ?? undefined;
-      if (id) { event.preventDefault(); toggleSelection(id, event.shiftKey); }
+      if (id) {
+        event.preventDefault();
+        toggleSelection(id, event.shiftKey);
+      }
     };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-  });
-  const toggleSelection = (id: string, range: boolean) => {
-    const ordered = renderedTaskIds;
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      if (range && selectionAnchor.current) {
-        const indexes = [ordered.indexOf(selectionAnchor.current), ordered.indexOf(id)];
-        if (indexes.every((index) => index >= 0)) {
-          const [a, b] = indexes.sort((x, y) => x - y);
-          for (const rangeId of ordered.slice(a, b + 1)) next.add(rangeId);
-        } else if (next.has(id)) next.delete(id); else next.add(id);
-      } else if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-    selectionAnchor.current = id;
-  };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedIds.size, toggleSelection]);
 
   const showProject = projectId === null;
   const filtered = hasActiveFilters(filters);
@@ -267,6 +304,7 @@ export function ListView({
   });
   useEffect(() => {
     setSelectedIds(new Set());
+    setRequestedBulkAction(null);
     selectionAnchor.current = null;
   }, [scopeKey]);
   // `useListTasks` keeps the previous scope's rows on screen while it refetches
@@ -379,7 +417,11 @@ export function ListView({
             pending={edits.pending.has(task.id)}
             selected={selectedIds.has(task.id)}
             onSelect={(range) => toggleSelection(task.id, range)}
-            onBulkAction={selectedIds.size > 0 ? setRequestedBulkAction : undefined}
+            onBulkAction={
+              selectedIds.size > 0 && selectedIds.size <= MAX_BULK_TASKS
+                ? setRequestedBulkAction
+                : undefined
+            }
           />
         ))}
       </section>
@@ -398,14 +440,47 @@ export function ListView({
       />
       {displayTasks && displayTasks.length > 0 && selectedIds.size === 0 ? (
         <div className="flex justify-end border-b border-border-hairline px-3.5 py-1">
-          <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set(renderedTaskIds))}>Select all displayed</Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              setSelectedIds(new Set(renderedTaskIds.slice(0, MAX_BULK_TASKS)))
+            }
+          >
+            Select{" "}
+            {renderedTaskIds.length > MAX_BULK_TASKS
+              ? `first ${MAX_BULK_TASKS} of ${renderedTaskIds.length}`
+              : "all displayed"}
+          </Button>
         </div>
       ) : null}
-      {selectedIds.size > 0 ? <BulkToolbar tasks={groups.flatMap((group) => group.tasks).filter((task) => selectedIds.has(task.id))} onClear={() => { setSelectedIds(new Set()); selectionAnchor.current = null; }} onComplete={(message, error) => push(error ? "error" : "info", message)} requestedAction={requestedBulkAction} onRequestedActionHandled={() => setRequestedBulkAction(null)} /> : null}
+      {selectedIds.size > 0 ? (
+        <BulkToolbar
+          tasks={groups
+            .flatMap((group) => group.tasks)
+            .filter((task) => selectedIds.has(task.id))}
+          onClear={() => {
+            setSelectedIds(new Set());
+            setRequestedBulkAction(null);
+            selectionAnchor.current = null;
+          }}
+          onComplete={(message, error) =>
+            push(error ? "error" : "info", message)
+          }
+          requestedAction={requestedBulkAction}
+          onRequestedActionHandled={() => setRequestedBulkAction(null)}
+        />
+      ) : null}
       <div
         ref={scrollRef}
-        onPointerOver={(event) => { hoveredTaskId.current = (event.target as HTMLElement).closest<HTMLElement>("[data-task-id]")?.dataset.taskId ?? null; }}
-        onPointerLeave={() => { hoveredTaskId.current = null; }}
+        onPointerOver={(event) => {
+          hoveredTaskId.current =
+            (event.target as HTMLElement).closest<HTMLElement>("[data-task-id]")
+              ?.dataset.taskId ?? null;
+        }}
+        onPointerLeave={() => {
+          hoveredTaskId.current = null;
+        }}
         className="min-h-0 flex-1 overflow-y-auto @container"
       >
         {body}

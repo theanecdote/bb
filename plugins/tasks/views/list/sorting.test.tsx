@@ -182,24 +182,74 @@ describe("list sorting (compact viewport)", () => {
     await slot.findByText("TSK-1");
     await selectSort(slot, "Priority");
     await waitFor(async () =>
-      expect(await rowOrder(slot)).toEqual(["TSK-2", "TSK-1", "TSK-4", "TSK-3"]),
+      expect(await rowOrder(slot)).toEqual([
+        "TSK-2",
+        "TSK-1",
+        "TSK-4",
+        "TSK-3",
+      ]),
     );
 
     const checkbox = (key: string) =>
-      within(slot.container.querySelector(`[data-task-key="${key}"]`)!).getByRole("checkbox");
+      within(
+        slot.container.querySelector(`[data-task-key="${key}"]`)!,
+      ).getByRole("checkbox");
     fireEvent.click(checkbox("TSK-2"));
     fireEvent.click(checkbox("TSK-4"), { shiftKey: true });
-    expect(["TSK-2", "TSK-1", "TSK-4"].map((key) => (checkbox(key) as HTMLInputElement).checked)).toEqual([true, true, true]);
+    expect(
+      ["TSK-2", "TSK-1", "TSK-4"].map(
+        (key) => (checkbox(key) as HTMLInputElement).checked,
+      ),
+    ).toEqual([true, true, true]);
     expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(false);
 
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect((checkbox("TSK-2") as HTMLInputElement).checked).toBe(false));
-    const open = within(slot.container.querySelector('[data-task-key="TSK-3"]')!).getByRole("button", { name: /Open TSK-3/ });
+    await waitFor(() =>
+      expect((checkbox("TSK-2") as HTMLInputElement).checked).toBe(false),
+    );
+    const open = within(
+      slot.container.querySelector('[data-task-key="TSK-3"]')!,
+    ).getByRole("button", { name: /Open TSK-3/ });
     open.focus();
     fireEvent.keyDown(window, { key: "x" });
     expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(true);
+
+    const command = slot.getByRole("textbox", { name: "Command" });
+    command.focus();
+    fireEvent.keyDown(command, { key: "x" });
+    expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(true);
+    const input = document.createElement("input");
+    document.body.append(input);
+    input.focus();
+    fireEvent.keyDown(input, { key: "x" });
+    expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(true);
+    input.remove();
+
+    open.focus();
+    fireEvent.keyDown(window, { key: "x", repeat: true });
+    const prevented = new KeyboardEvent("keydown", {
+      key: "x",
+      bubbles: true,
+      cancelable: true,
+    });
+    prevented.preventDefault();
+    window.dispatchEvent(prevented);
+    expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(true);
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.append(dialog);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect((checkbox("TSK-3") as HTMLInputElement).checked).toBe(true);
+    dialog.remove();
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.click(slot.getByRole("button", { name: "Select all displayed" }));
-    await waitFor(() => expect(slot.getAllByRole("checkbox").every((item) => (item as HTMLInputElement).checked)).toBe(true));
+    await waitFor(() =>
+      expect(
+        slot
+          .getAllByRole("checkbox")
+          .every((item) => (item as HTMLInputElement).checked),
+      ).toBe(true),
+    );
   });
 });

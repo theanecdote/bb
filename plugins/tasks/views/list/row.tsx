@@ -153,7 +153,12 @@ export function TaskRow({
   const [openMenu, setOpenMenu] = useState<"status" | "priority" | null>(null);
 
   return (
-    <TaskContextMenu task={task} onEdit={onEdit} projectLabels={projectLabels} onBulkAction={onBulkAction}>
+    <TaskContextMenu
+      task={task}
+      onEdit={onEdit}
+      projectLabels={projectLabels}
+      onBulkAction={onBulkAction}
+    >
       <div
         data-task-key={task.key}
         data-task-id={task.id}
@@ -173,7 +178,12 @@ export function TaskRow({
           type="checkbox"
           aria-label={`Select ${task.key}`}
           checked={selected}
-          onChange={(event) => onSelect?.(event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey)}
+          onChange={(event) =>
+            onSelect?.(
+              event.nativeEvent instanceof MouseEvent &&
+                event.nativeEvent.shiftKey,
+            )
+          }
           onClick={(event) => event.stopPropagation()}
           className="relative z-10 col-start-1 row-span-2 size-3.5 shrink-0 accent-primary"
         />
@@ -215,7 +225,21 @@ export function TaskRow({
           {task.title}
         </span>
         <span className="col-start-4 row-start-2 flex min-w-0 items-center gap-1.5 justify-self-end text-xs text-subtle-foreground @max-md:overflow-hidden @md:shrink-0">
-          {task.linearSource ? <LinearAssignee assignee={task.linearSource.assignee ?? null} compact className="relative z-10 max-w-28" /> : null}
+          {task.executionTarget ? (
+            <span
+              title={`Execution target (${task.executionTarget.source === "task" ? "task override" : "tracker project"})`}
+              className="max-w-32 truncate"
+            >
+              {task.executionTarget.bbProjectId}
+            </span>
+          ) : null}
+          {task.linearSource ? (
+            <LinearAssignee
+              assignee={task.linearSource.assignee ?? null}
+              compact
+              className="relative z-10 max-w-28"
+            />
+          ) : null}
           {meta ? <ActiveChip threads={meta.activeThreads} /> : null}
           <LabelChips task={task} labelsById={labelsById} />
           {task.dueDate !== null ? (
