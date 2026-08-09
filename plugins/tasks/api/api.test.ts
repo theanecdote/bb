@@ -432,6 +432,18 @@ describe("Tasks RPC domain API", () => {
     expect(fallbackResult).toMatchObject({ ok: true });
     if (!fallbackResult.ok) throw new Error(fallbackResult.error.message);
     expect(fallbackResult.tasks.map((task) => task.id)).toEqual([fallback.id]);
+
+    store.setExecutionTarget(linear.id, null);
+    expect(
+      store.resolvedExecutionTargets([linear.id]).get(linear.id),
+    ).toBeNull();
+    const suppressedLinearResult = tasksRpcContract.listTasks.output.parse(
+      await harness.callRpc("listTasks", { bbProjectId: "proj_linear" }),
+    );
+    expect(suppressedLinearResult).toMatchObject({ ok: true });
+    if (!suppressedLinearResult.ok)
+      throw new Error(suppressedLinearResult.error.message);
+    expect(suppressedLinearResult.tasks).toEqual([]);
     await harness.dispose();
   });
 

@@ -133,7 +133,8 @@ message agents, or inspect projects, providers, and environments.
   BB project and whether it comes from a task override or tracker-project link.
 - `bb tasks execution-target set <key-or-id>... --bb-project <project-id>
 [--json]` sets a task-level override. `bb tasks execution-target clear
-<key-or-id>... [--json]` removes it.
+<key-or-id>... [--json]` removes the effective target and suppresses automatic
+  Linear-project and tracker-project fallbacks until another target is set.
 - These commands accept 1–25 unique tasks. Assignment and delegation use an
   explicit `--bb-project` when supplied, then a task override, then the tracker
   project's BB project link.

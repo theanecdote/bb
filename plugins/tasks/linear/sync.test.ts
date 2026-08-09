@@ -577,10 +577,7 @@ describe("Linear projection and reconciliation", () => {
     });
 
     h.store.setExecutionTarget(task.id, null);
-    expect(h.store.resolvedExecutionTargets([task.id]).get(task.id)).toEqual({
-      bbProjectId: "proj_tracker",
-      source: "tracker_project",
-    });
+    expect(h.store.resolvedExecutionTargets([task.id]).get(task.id)).toBeNull();
     expect(h.listBbProjects).toHaveBeenCalledTimes(2);
   });
 

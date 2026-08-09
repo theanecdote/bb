@@ -81,7 +81,7 @@ target another enrolled machine.
 | `bb tasks preset list\|create\|update\|delete`        | Manage reusable agent execution presets.                                                                                            |
 | `bb tasks delegate <key>`                             | Start and attach a new agent thread using a preset.                                                                                 |
 | `bb tasks assign <key...>`                            | Assign up to 25 tasks to a BB project; `--start --preset NAME` starts one worker per task.                                          |
-| `bb tasks execution-target list\|set\|clear <key...>` | Inspect, set, or clear task-level BB project targets for up to 25 tasks; set reports a typed outcome for every task.                |
+| `bb tasks execution-target list\|set\|clear <key...>` | Inspect, set, or remove BB project targets for up to 25 tasks; clear suppresses automatic fallbacks and set reports typed outcomes. |
 | `bb tasks attach <key-or-id>`                         | Attach the current bb thread to a task when it was not delegated from Tasks.                                                        |
 | `bb tasks threads <key>`                              | List the bb threads attached to a task.                                                                                             |
 | `bb tasks label create\|list\|delete`                 | Manage project-scoped labels.                                                                                                       |
@@ -108,8 +108,10 @@ is refreshed on every successful sync, so BB project renames and deletions are
 reconciled. Open a task, choose
 **Delegate**, select a preset, and optionally add instructions. A preset
 defines the provider, model, reasoning level, permission mode, and reusable
-instructions. Presets are user-defined, so create the worker profiles your team
-uses repeatedly before dispatching work.
+instructions. Clearing a task's execution target explicitly suppresses both
+automatic sources until a new task-level target is set.
+Presets are user-defined, so create the worker profiles your team uses
+repeatedly before dispatching work.
 
 Delegation creates a worker thread in the resolved BB project, attaches that
 thread to the task, and advances a `backlog` or `todo` task to `in_progress`.

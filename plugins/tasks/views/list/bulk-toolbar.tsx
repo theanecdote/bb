@@ -10,6 +10,7 @@ import { Button } from "@bb/shared-ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -22,6 +23,9 @@ import {
   DropdownMenuTrigger,
 } from "@bb/shared-ui/dropdown-menu";
 import { Icon } from "@bb/shared-ui/icon";
+import { Input } from "@bb/shared-ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@bb/shared-ui/tabs";
+import { Textarea } from "@bb/shared-ui/textarea";
 import {
   Tooltip,
   TooltipContent,
@@ -298,7 +302,7 @@ export function BulkToolbar({
         await delegationRpc.call("executionTargetsClear", {
           taskIds: tasks.map((task) => task.id),
         });
-        onComplete(`Cleared ${tasks.length} task overrides`);
+        onComplete(`Removed project targets from ${tasks.length} tasks`);
       } else {
         const response = await delegationRpc.call("executionTargetsSet", {
           taskIds: tasks.map((task) => task.id),
@@ -382,8 +386,7 @@ export function BulkToolbar({
               <DropdownMenuItem
                 onSelect={() => void updateExecutionTargets(true)}
               >
-                <Icon name="RotateCcw" className="size-4" /> Clear project
-                targets
+                <Icon name="X" className="size-4" /> Remove project targets
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setCreatePresetKey(Date.now())}>
@@ -408,29 +411,28 @@ export function BulkToolbar({
       </TooltipProvider>
 
       <Dialog open={agentOpen} onOpenChange={setAgentOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Assign agent to {tasks.length} selected</DialogTitle>
+        <DialogContent className="max-w-md gap-0 overflow-hidden p-0">
+          <DialogHeader className="border-b border-border-hairline px-4 py-3 pr-10">
+            <DialogTitle>Assign agent</DialogTitle>
+            <DialogDescription>
+              {tasks.length} task{tasks.length === 1 ? "" : "s"} selected
+            </DialogDescription>
           </DialogHeader>
-          <div className="flex rounded-md bg-muted p-1" role="tablist">
-            {(["new", "existing"] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                role="tab"
-                aria-selected={agentMode === mode}
-                onClick={() => setAgentMode(mode)}
-                className={cn(
-                  "h-7 flex-1 rounded px-2 text-sm font-medium",
-                  agentMode === mode && "bg-background shadow-xs",
-                )}
-              >
-                {mode === "new" ? "New thread" : "Existing thread"}
-              </button>
-            ))}
-          </div>
-          {agentMode === "new" ? (
-            <div className="space-y-3">
+          <Tabs
+            value={agentMode}
+            onValueChange={(value) => setAgentMode(value as AgentMode)}
+            className="px-4 py-3"
+          >
+            <TabsList className="grid h-8 w-full grid-cols-2">
+              <TabsTrigger value="new" className="h-7 gap-1.5 text-xs">
+                <Icon name="Plus" className="size-3.5" /> New thread
+              </TabsTrigger>
+              <TabsTrigger value="existing" className="h-7 gap-1.5 text-xs">
+                <Icon name="MessageSquare" className="size-3.5" /> Existing
+                thread
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="new" className="mt-3 space-y-3">
               <div
                 role="listbox"
                 aria-label="Agent presets"
@@ -453,41 +455,45 @@ export function BulkToolbar({
                   />
                 ))}
                 {presets.data?.length === 0 ? (
-                  <Button
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => setCreatePresetKey(Date.now())}
-                  >
-                    <Icon name="Plus" className="size-4" /> Create preset
-                  </Button>
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-dashed border-border px-3 py-2.5">
+                    <span className="text-sm text-muted-foreground">
+                      No agent presets
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setCreatePresetKey(Date.now())}
+                    >
+                      <Icon name="Plus" className="size-3.5" /> New preset
+                    </Button>
+                  </div>
                 ) : null}
               </div>
-              <label className="block space-y-1 text-xs font-medium text-muted-foreground">
+              <label className="block space-y-1.5 text-xs font-medium text-muted-foreground">
                 Instructions
-                <textarea
+                <Textarea
                   aria-label="Instructions"
                   maxLength={8000}
-                  rows={3}
+                  rows={2}
                   value={command}
                   onChange={(event) => setCommand(event.target.value)}
-                  className="block w-full resize-y rounded-md border border-input bg-background px-2.5 py-2 text-sm text-foreground"
+                  className="min-h-16 resize-y text-sm"
                 />
               </label>
-            </div>
-          ) : (
-            <div className="space-y-2">
+            </TabsContent>
+            <TabsContent value="existing" className="mt-3 space-y-2">
               <label className="relative block">
                 <Icon
                   name="Search"
                   className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
                 />
-                <input
+                <Input
                   type="search"
                   aria-label="Search threads"
                   placeholder="Search threads..."
                   value={threadQuery}
                   onChange={(event) => setThreadQuery(event.target.value)}
-                  className="h-8 w-full rounded-md border border-input bg-background pl-8 pr-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-8 pl-8 text-sm"
                 />
               </label>
               <div
@@ -534,13 +540,13 @@ export function BulkToolbar({
                   ))
                 )}
               </div>
+            </TabsContent>
+            <div className="mt-3 border-t border-border-hairline pt-3 text-xs text-muted-foreground">
+              {ownershipLine}
+              {counts.inactive ? ` · ${counts.inactive} inactive` : ""}
             </div>
-          )}
-          <div className="text-xs text-muted-foreground">
-            {ownershipLine}
-            {counts.inactive ? ` · ${counts.inactive} inactive` : ""}
-          </div>
-          <DialogFooter>
+          </Tabs>
+          <DialogFooter className="border-t border-border-hairline px-4 py-3">
             <Button variant="ghost" onClick={() => setAgentOpen(false)}>
               Cancel
             </Button>

@@ -232,7 +232,7 @@ describe("bulk assignment action bar", () => {
     const slot = renderList({ taskThreadsAttachMany, searchThreads });
     await selectAll(slot);
     fireEvent.click(slot.getByRole("button", { name: "Assign agent" }));
-    fireEvent.click(slot.getByRole("tab", { name: "Existing thread" }));
+    fireEvent.mouseDown(slot.getByRole("tab", { name: "Existing thread" }));
     fireEvent.change(slot.getByRole("searchbox", { name: "Search threads" }), {
       target: { value: "worker" },
     });
@@ -310,7 +310,7 @@ describe("bulk assignment action bar", () => {
       slot.getByRole("button", { name: "More bulk actions" }),
       { button: 0, ctrlKey: false },
     );
-    fireEvent.click(await slot.findByText("Clear project targets"));
+    fireEvent.click(await slot.findByText("Remove project targets"));
     await waitFor(() =>
       expect(executionTargetsClear).toHaveBeenCalledWith({ taskIds: TASK_IDS }),
     );

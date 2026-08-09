@@ -34,9 +34,9 @@ human owner to the authenticated viewer before local commit or worker spawn.
 BB presets/providers are agents, not Linear assignees. `bb tasks assign
 KEY... [--bb-project proj_...] [--start --preset NAME]` assigns up to 25 tasks;
 inspect every per-task result because bulk operations may partially succeed.
-Use `bb tasks execution-target list|set|clear KEY...` to inspect or reset the
-per-task target. Setting a target claims mapped tasks; clearing one does not
-change the Linear assignee. Inspect every set result: each task reports claimed,
+Use `bb tasks execution-target list|set|clear KEY...` to inspect, set, or remove
+the per-task target. Clearing suppresses matched Linear-project and
+tracker-project fallbacks but does not change the Linear assignee. Inspect every set result: each task reports claimed,
 unchanged, local, or a typed failure, and a batch may partially succeed.
 
 ## Work a task
