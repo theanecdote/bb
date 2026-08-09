@@ -28,6 +28,13 @@ const stateSchema = z.object({
   position: z.number(),
 });
 const projectRefSchema = z.object({ id: z.string(), name: z.string() });
+const userSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  displayName: z.string(),
+  initials: z.string(),
+  avatarUrl: z.url().nullable(),
+});
 const projectColorSchema = z
   .string()
   .regex(/^#[0-9a-fA-F]{6}$/, "Expected a six-digit hex color");
@@ -87,7 +94,7 @@ const issueSchema = z.object({
   url: linearIssueUrlSchema,
   updatedAt: isoTimestampSchema,
   archivedAt: isoTimestampSchema.nullable(),
-  assignee: z.object({ id: z.string() }).nullable(),
+  assignee: userSchema.nullable(),
   project: projectRefSchema.nullable(),
   labelIds: z.array(z.string()),
   team: teamSchema,
@@ -117,6 +124,7 @@ const assignedSchema = z.object({
     viewer: z.object({
       id: z.string(),
       name: z.string(),
+      displayName: z.string(),
       assignedIssues: z.object({
         nodes: z.array(issueSchema),
         pageInfo: pageInfoSchema,
@@ -124,6 +132,7 @@ const assignedSchema = z.object({
     }),
   }),
 });
+const viewerSchema = z.object({ data: z.object({ viewer: userSchema }) });
 const issuesSchema = z.object({
   data: z.object({ issues: z.object({ nodes: z.array(issueSchema) }) }),
 });
@@ -204,9 +213,10 @@ export interface CreateLinearClientOptions {
   timeoutMs?: number;
 }
 
-const ISSUE_FIELDS = `id identifier title description priority dueDate url updatedAt archivedAt assignee { id } project { id name } labelIds team { id key name } state { id name type position }`;
+const ISSUE_FIELDS = `id identifier title description priority dueDate url updatedAt archivedAt assignee { id name displayName initials avatarUrl } project { id name } labelIds team { id key name } state { id name type position }`;
 const QUERIES = {
-  ViewerAssignedIssues: `query ViewerAssignedIssues($after: String) { viewer { id name assignedIssues(first: 100, after: $after, filter: { state: { type: { nin: ["completed", "canceled", "duplicate"] } } }) { nodes { ${ISSUE_FIELDS} } pageInfo { hasNextPage endCursor } } } }`,
+  Viewer: `query Viewer { viewer { id name displayName initials avatarUrl } }`,
+  ViewerAssignedIssues: `query ViewerAssignedIssues($after: String) { viewer { id name displayName assignedIssues(first: 100, after: $after, filter: { state: { type: { nin: ["completed", "canceled", "duplicate"] } } }) { nodes { ${ISSUE_FIELDS} } pageInfo { hasNextPage endCursor } } } }`,
   IssuesByIds: `query IssuesByIds($ids: [ID!]!, $includeArchived: Boolean!) { issues(first: 50, filter: { id: { in: $ids } }, includeArchived: $includeArchived) { nodes { ${ISSUE_FIELDS} } } }`,
   TeamStates: `query TeamStates($teamId: ID!, $after: String) { workflowStates(first: 100, after: $after, filter: { team: { id: { eq: $teamId } } }) { nodes { id name type position } pageInfo { hasNextPage endCursor } } }`,
   Projects: `query Projects($after: String) { projects(first: 100, after: $after, includeArchived: false) { nodes { id name icon color } pageInfo { hasNextPage endCursor } } }`,
@@ -354,6 +364,10 @@ export function createLinearClient(
   }
 
   return {
+    async viewer(signal) {
+      const result = await request("Viewer", {}, viewerSchema, signal);
+      return result.data.viewer;
+    },
     async viewerAssignedIssues(signal) {
       const issues: LinearIssue[] = [];
       let after: string | null = null;
@@ -380,6 +394,7 @@ export function createLinearClient(
           return {
             viewerId,
             viewerName,
+            viewerDisplayName: result.data.viewer.displayName,
             issues,
           } satisfies LinearAssignedSnapshot;
         if (!info.endCursor)

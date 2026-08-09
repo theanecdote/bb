@@ -17,8 +17,9 @@ API key; configuration belongs in the plugin's secret `linearApiKey` setting.
 Linear-backed projects are import-only: do not create local tasks in them.
 Linear owns task numbers, keys, title, description, priority, due date, and
 workflow status; sync refreshes those fields. Labels, hierarchy, project color,
-local comments, and attached agent threads remain BB-owned. Imported projects
-must be linked to a BB project before delegation. Attachments to mapped tasks
+local comments, and attached agent threads remain BB-owned. Delegation uses a
+task-level BB project target when present, then the tracker-project link as
+fallback. Attachments to mapped tasks
 are refused rather than uploaded to Linear. `bb tasks comment` posts a user
 comment to the mapped Linear issue; agent/system comments and Linear's existing
 comment transcript are not copied across.
@@ -26,6 +27,16 @@ comment transcript are not copied across.
 Delegation presets are user-defined; Tasks ships with none. Before dispatching
 work, use `bb tasks preset list` and create a preset if the required one does
 not already exist. Dispatch requires an existing preset.
+
+Every explicit assignment or dispatch of a mapped task reassigns its Linear
+human owner to the authenticated viewer before local commit or worker spawn.
+BB presets/providers are agents, not Linear assignees. `bb tasks assign
+KEY... [--bb-project proj_...] [--start --preset NAME]` assigns up to 25 tasks;
+inspect every per-task result because bulk operations may partially succeed.
+Use `bb tasks execution-target list|set|clear KEY...` to inspect or reset the
+per-task target. Setting a target claims mapped tasks; clearing one does not
+change the Linear assignee. Inspect every set result: each task reports claimed,
+unchanged, local, or a typed failure, and a batch may partially succeed.
 
 ## Work a task
 

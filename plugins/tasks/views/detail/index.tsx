@@ -6,7 +6,8 @@ import type {
   PluginTransport,
   Task,
 } from "../../shared/contract.js";
-import { useBbNavigate } from "@bb/plugin-sdk/app";
+import { useBbNavigate, useRpc } from "@bb/plugin-sdk/app";
+import type { DelegationRpcContract } from "../../delegate/contract.js";
 import {
   listAllTasks,
   useMentionItems,
@@ -31,6 +32,8 @@ import { ThreadsSection } from "./threads.js";
 import { DetailToasts, useDetailToasts } from "./toast.js";
 import { Icon } from "@bb/shared-ui/icon";
 import { Skeleton } from "@bb/shared-ui/skeleton";
+import { Button } from "@bb/shared-ui/button";
+import { ConfirmDialog } from "../../components/confirm-dialog.js";
 
 export interface DetailViewProps {
   /** Task key like TSK-4 (not the ULID). */
@@ -41,6 +44,139 @@ const DESCRIPTION_SAVE_DELAY_MS = 800;
 const LINEAR_DESCRIPTION_SAVE_DELAY_MS = 10_000;
 /** Poll cadence for PR state while any attached PR is still open or draft. */
 const ACTIVE_PULL_REQUEST_REFRESH_MS = 60_000;
+
+function ExecutionTargetControl({
+  task,
+  onResult,
+}: {
+  task: Task;
+  onResult: (message: string, error?: boolean) => void;
+}) {
+  const rpc = useRpc<DelegationRpcContract>();
+  const projects = useTasksQuery(
+    async (query) => (await query.call("listBbProjects")).bbProjects,
+    ["projects:changed"],
+  );
+  const linearStatus = useTasksQuery(
+    async (query) => query.call("linearStatus", null),
+    ["linear:changed"],
+  );
+  const [selected, setSelected] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const target = task.executionTarget;
+  const targetName = projects.data?.find(
+    (project) => project.id === target?.bbProjectId,
+  )?.name;
+  const viewerId = linearStatus.data?.viewerId;
+  const viewerLabel =
+    linearStatus.data?.viewerDisplayName ??
+    linearStatus.data?.viewerName ??
+    viewerId;
+  const activeMapped = task.linearSource?.active === true;
+  const canSetTarget =
+    !activeMapped ||
+    Boolean(
+      !linearStatus.isLoading &&
+      linearStatus.error === null &&
+      viewerId?.trim() &&
+      viewerLabel?.trim(),
+    );
+  useEffect(() => {
+    if (!canSetTarget) setConfirming(false);
+  }, [canSetTarget]);
+  const confirmationDescription = activeMapped
+    ? `This will reassign the writable mapped Linear issue to ${viewerLabel}.`
+    : task.linearSource
+      ? "This inactive Linear mapping cannot be claimed; setting the target may return a typed failure."
+      : "This local task has no Linear owner, so no Linear ownership changes will be made.";
+  const mutate = async (clear: boolean) => {
+    if (!clear && !canSetTarget) return;
+    setBusy(true);
+    try {
+      if (clear) {
+        await rpc.call("executionTargetsClear", { taskIds: [task.id] });
+      } else if (selected) {
+        const response = await rpc.call("executionTargetsSet", {
+          taskIds: [task.id],
+          bbProjectId: selected,
+          expectedViewerId: activeMapped ? viewerId! : null,
+        });
+        const result = response.results[0];
+        if (!result) onResult("Execution target returned no result", true);
+        else if (!result.ok) {
+          onResult(
+            `${result.error.message}${result.error.retryAt ? ` (retry at ${result.error.retryAt})` : ""}`,
+            true,
+          );
+        } else {
+          onResult(
+            `${result.ownership === "claimed" ? "1 claimed" : "0 claimed"}, ${result.ownership === "unchanged" ? "1 unchanged" : "0 unchanged"}, ${result.ownership === "local" ? "1 local" : "0 local"}`,
+          );
+        }
+      }
+    } catch (error) {
+      onResult(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section
+      aria-label="Execution target"
+      className="mb-4 rounded-md border border-border p-3 text-xs"
+    >
+      <div className="font-medium">Execution target</div>
+      <p className="mt-1 text-muted-foreground">
+        {target
+          ? `${targetName ?? target.bbProjectId} — ${target.source === "task" ? "task override" : "tracker-project fallback"}`
+          : "No task override or tracker-project fallback"}
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <select
+          aria-label="Execution target project"
+          value={selected}
+          onChange={(event) => setSelected(event.target.value)}
+          className="h-7 rounded-md border border-input bg-background px-2 text-sm"
+        >
+          <option value="">Choose BB project…</option>
+          {projects.data?.map((project) => (
+            <option key={project.id} value={project.id}>
+              Set override: {project.name}
+            </option>
+          ))}
+        </select>
+        <Button
+          size="sm"
+          disabled={busy || !selected || !canSetTarget}
+          onClick={() => {
+            if (canSetTarget) setConfirming(true);
+          }}
+        >
+          Set override
+        </Button>
+        {target?.source === "task" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void mutate(true)}
+          >
+            Clear override
+          </Button>
+        ) : null}
+      </div>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="Set execution target?"
+        confirmLabel="Set target"
+        onConfirm={() => void mutate(false)}
+        description={confirmationDescription}
+      />
+    </section>
+  );
+}
 
 function LinearRelations({
   relations,
@@ -517,6 +653,13 @@ function TaskDetail({
           <LinearRelations
             relations={linearRelations.data ?? []}
             onOpenTask={(taskKey) => navigation.go({ kind: "task", taskKey })}
+          />
+
+          <ExecutionTargetControl
+            task={task}
+            onResult={(message, error) =>
+              push(error ? "error" : "info", message)
+            }
           />
 
           <InlineProperties

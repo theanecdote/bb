@@ -53,6 +53,7 @@ import {
 } from "@bb/shared-ui/popover";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
+import { LinearAssignee } from "../linear-assignee.js";
 
 export interface TaskPropertyUpdate {
   status?: TaskStatus;
@@ -491,6 +492,12 @@ export function PropertiesRail({
         triggerClassName={RAIL_ROW_CLASS}
       />
       <DueDateMenu task={task} onUpdate={onUpdate} triggerClassName={RAIL_ROW_CLASS} />
+      {task.linearSource ? (
+        <div className="mt-3">
+          <div className="mb-1 text-2xs font-semibold text-muted-foreground">Linear assignee</div>
+          <LinearAssignee assignee={task.linearSource.assignee ?? null} className="text-sm" />
+        </div>
+      ) : null}
 
       <div className="mb-1 mt-3 text-2xs font-semibold text-muted-foreground">
         Labels
@@ -600,6 +607,7 @@ export function InlineProperties({
       <StatusMenu task={task} onUpdate={onUpdate} triggerClassName={CHIP_CLASS} />
       <PriorityMenu task={task} onUpdate={onUpdate} triggerClassName={CHIP_CLASS} />
       <DueDateMenu task={task} onUpdate={onUpdate} triggerClassName={CHIP_CLASS} />
+      {task.linearSource ? <LinearAssignee assignee={task.linearSource.assignee ?? null} compact className={CHIP_CLASS} /> : null}
       {taskLabels.map((label) => (
         <LabelChip key={label.id} label={label} />
       ))}

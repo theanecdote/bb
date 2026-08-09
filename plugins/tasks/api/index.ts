@@ -73,17 +73,56 @@ export interface TasksApiStore {
   projectPrefixExists(prefix: string, excludingProjectId: string): boolean;
   sidebarSummary(): SidebarProjectSummary[];
   isMappedTask(taskId: string): boolean;
-  linearSources(
+  linearSources(taskIds: readonly string[]): Map<
+    string,
+    {
+      identifier: string;
+      url: string;
+      active: boolean;
+      assignee: {
+        id: string;
+        name: string;
+        displayName: string;
+        initials: string;
+        avatarUrl: string | null;
+      } | null;
+    }
+  >;
+  executionTargets(taskIds: readonly string[]): Map<string, string>;
+  resolvedExecutionTargets(
     taskIds: readonly string[],
-  ): Map<string, { identifier: string; url: string }>;
+  ): Map<string, Task["executionTarget"]>;
+  setExecutionTarget(taskId: string, bbProjectId: string | null): void;
+  getDelegationInvocation(
+    invocationId: string,
+  ): { requestFingerprint: string; outcomesJson: string } | undefined;
+  saveDelegationInvocation(
+    invocationId: string,
+    presetId: string | null,
+    requestFingerprint: string,
+    outcomesJson: string,
+  ): void;
+  pruneDelegationInvocations(): void;
 }
 
 export function createStore(
   database: ReturnType<BbPluginApi["storage"]["database"]>,
   isMappedTask: (taskId: string) => boolean = () => false,
-  linearSources: (
-    taskIds: readonly string[],
-  ) => Map<string, { identifier: string; url: string }> = () => new Map(),
+  linearSources: (taskIds: readonly string[]) => Map<
+    string,
+    {
+      identifier: string;
+      url: string;
+      active: boolean;
+      assignee: {
+        id: string;
+        name: string;
+        displayName: string;
+        initials: string;
+        avatarUrl: string | null;
+      } | null;
+    }
+  > = () => new Map(),
 ): TasksApiStore {
   const tasks = createTasksStore(database);
 
@@ -91,6 +130,112 @@ export function createStore(
     tasks,
     isMappedTask,
     linearSources,
+    executionTargets(taskIds) {
+      const result = new Map<string, string>();
+      if (taskIds.length === 0) return result;
+      const rows = database
+        .prepare<
+          string[],
+          { task_id: string; bb_project_id: string }
+        >(`SELECT task_id, bb_project_id FROM task_execution_targets WHERE task_id IN (${taskIds.map(() => "?").join(",")})`)
+        .all(...taskIds);
+      for (const row of rows) result.set(row.task_id, row.bb_project_id);
+      return result;
+    },
+    resolvedExecutionTargets(taskIds) {
+      const result = new Map<string, Task["executionTarget"]>();
+      if (taskIds.length === 0) return result;
+      const rows = database
+        .prepare<
+          string[],
+          {
+            task_id: string;
+            override_project_id: string | null;
+            fallback_project_id: string | null;
+          }
+        >(
+          `
+          SELECT t.id AS task_id,
+                 et.bb_project_id AS override_project_id,
+                 p.linked_bb_project_id AS fallback_project_id
+          FROM tasks t
+          JOIN projects p ON p.id = t.project_id
+          LEFT JOIN task_execution_targets et ON et.task_id = t.id
+          WHERE t.id IN (${taskIds.map(() => "?").join(",")})
+        `,
+        )
+        .all(...taskIds);
+      for (const row of rows) {
+        result.set(
+          row.task_id,
+          row.override_project_id
+            ? { bbProjectId: row.override_project_id, source: "task" }
+            : row.fallback_project_id
+              ? {
+                  bbProjectId: row.fallback_project_id,
+                  source: "tracker_project",
+                }
+              : null,
+        );
+      }
+      return result;
+    },
+    setExecutionTarget(taskId, bbProjectId) {
+      if (bbProjectId === null) {
+        database
+          .prepare<
+            [string]
+          >("DELETE FROM task_execution_targets WHERE task_id = ?")
+          .run(taskId);
+      } else {
+        const now = new Date().toISOString();
+        database
+          .prepare<[string, string, string, string]>(
+            `INSERT INTO task_execution_targets
+          (task_id, bb_project_id, created_at, updated_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT(task_id) DO UPDATE SET bb_project_id=excluded.bb_project_id, updated_at=excluded.updated_at`,
+          )
+          .run(taskId, bbProjectId, now, now);
+      }
+    },
+    getDelegationInvocation(invocationId) {
+      return database
+        .prepare<
+          [string],
+          { requestFingerprint: string; outcomesJson: string }
+        >("SELECT request_fingerprint AS requestFingerprint, outcomes_json AS outcomesJson FROM delegation_invocations WHERE invocation_id = ?")
+        .get(invocationId);
+    },
+    pruneDelegationInvocations() {
+      const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      database
+        .prepare<
+          [string]
+        >("DELETE FROM delegation_invocations WHERE created_at < ?")
+        .run(cutoff);
+      database.exec(
+        "DELETE FROM delegation_invocations WHERE invocation_id NOT IN (SELECT invocation_id FROM delegation_invocations ORDER BY created_at DESC, invocation_id DESC LIMIT 100)",
+      );
+    },
+    saveDelegationInvocation(
+      invocationId,
+      presetId,
+      requestFingerprint,
+      outcomesJson,
+    ) {
+      database
+        .prepare<
+          [string, string, string, string, string]
+        >("INSERT INTO delegation_invocations (invocation_id, preset_id, request_fingerprint, created_at, outcomes_json) VALUES (?, ?, ?, ?, ?)")
+        .run(
+          invocationId,
+          presetId ?? "",
+          requestFingerprint,
+          new Date().toISOString(),
+          outcomesJson,
+        );
+      this.pruneDelegationInvocations();
+    },
     transaction<T>(operation: () => T): T {
       return database.transaction(operation)();
     },
@@ -230,22 +375,28 @@ export function publishCommentsChanged(
 
 function apiTask(store: TasksApiStore, task: StoredTask): Task {
   const source = store.linearSources([task.id]).get(task.id) ?? null;
+  const executionTarget = store
+    .resolvedExecutionTargets([task.id])
+    .get(task.id);
   return {
     ...task,
     labelIds: store.taskLabelIds([task.id]).get(task.id) ?? [],
     linearMapped: source !== null,
     linearSource: source,
+    executionTarget: executionTarget ?? null,
   };
 }
 
 function apiTasks(store: TasksApiStore, tasks: StoredTask[]): Task[] {
   const labelsByTask = store.taskLabelIds(tasks.map((task) => task.id));
   const sources = store.linearSources(tasks.map((task) => task.id));
+  const targets = store.resolvedExecutionTargets(tasks.map((task) => task.id));
   return tasks.map((task) => ({
     ...task,
     labelIds: labelsByTask.get(task.id) ?? [],
     linearMapped: sources.has(task.id),
     linearSource: sources.get(task.id) ?? null,
+    executionTarget: targets.get(task.id) ?? null,
   }));
 }
 
@@ -496,6 +647,7 @@ export async function createComment(
         code:
           | "linear_write_failed"
           | "linear_rate_limited"
+          | "inactive_mapping"
           | "mapped_attachment_forbidden";
         message: string;
         retryAt?: string;
@@ -751,7 +903,9 @@ export function registerHandlers(
         : {
             configured: false,
             syncing: false,
+            viewerId: null,
             viewerName: null,
+            viewerDisplayName: null,
             activeIssueCount: 0,
             lastSuccessfulSyncAt: null,
             lastAttemptAt: null,

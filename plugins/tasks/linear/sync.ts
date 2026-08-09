@@ -3,7 +3,7 @@ import type { TaskPriority, TaskStatus } from "../db/types.js";
 import {
   DEFAULT_COLOR,
   PROJECT_PREFIX_PATTERN,
-} from "../views/manage/shared.js";
+} from "../shared/project-metadata.js";
 import type { LinearMappingStore } from "./store.js";
 import type { LinearClient, LinearIssue } from "./types.js";
 import { LinearRequestCanceled } from "./client.js";
@@ -15,7 +15,9 @@ export type LinearSyncErrorCode =
 
 export interface LinearSyncStatus {
   syncing: boolean;
+  viewerId: string | null;
   viewerName: string | null;
+  viewerDisplayName: string | null;
   activeIssueCount: number;
   retryAt: string | null;
   lastSuccessfulSyncAt: string | null;
@@ -44,9 +46,17 @@ export interface LinearSyncService {
 }
 
 export interface LinearSyncDependencies {
-  client: LinearClient | (() => Promise<LinearClient>);
+  client:
+    | LinearClient
+    | (() => Promise<
+        LinearClient | { client: LinearClient; apiKeyFingerprint: string }
+      >);
   mappings: LinearMappingStore;
   store: TasksApiStore;
+  isCurrentSnapshot?: (snapshot: {
+    apiKeyFingerprint: string;
+    generation?: number;
+  }) => boolean;
   publishProjectChanged?: (projectId: string) => void;
   publishTaskChanged?: (taskId: string, projectId: string) => void;
   warn?: (message: string) => void;
@@ -56,6 +66,8 @@ export interface LinearSyncDependencies {
 class LinearMappingError extends Error {
   readonly code = "LINEAR_MAPPING_ERROR";
 }
+
+class StaleLinearSnapshotError extends Error {}
 
 function priority(value: number): TaskPriority {
   return (
@@ -127,7 +139,6 @@ export function createLinearSyncService(
   let syncing = false;
   const warnedStateIds = new Set<string>();
   let volatileError: LinearSyncStatus["lastError"] = null;
-  let viewerName: string | null = null;
   let activeIssueCount = 0;
   let credentialsRejected = false;
   const now = () => (deps.now ?? (() => new Date()))().toISOString();
@@ -188,9 +199,18 @@ export function createLinearSyncService(
 
   async function run(signal?: AbortSignal): Promise<LinearSyncResult> {
     const attemptAt = now();
+    let runtime:
+      | { client: LinearClient; apiKeyFingerprint: string; generation?: number }
+      | undefined;
     try {
-      const client =
+      const selected =
         typeof deps.client === "function" ? await deps.client() : deps.client;
+      runtime =
+        "client" in selected
+          ? selected
+          : { client: selected, apiKeyFingerprint: "static" };
+      const currentRuntime = runtime;
+      const { client } = currentRuntime;
       // All network work and all validation happen before the first mutation.
       const assigned = await client.viewerAssignedIssues(signal);
       const projects = await client.projects(signal);
@@ -217,8 +237,6 @@ export function createLinearSyncService(
         blockingRelations.map((entry) => [entry.linearIssueId, entry]),
       );
       validateSnapshot(issues);
-      viewerName = assigned.viewerName;
-      activeIssueCount = issues.length;
       const activeIds = new Set(issues.map((issue) => issue.id));
       const missing = deps.mappings
         .listActiveIssueMappings()
@@ -232,6 +250,10 @@ export function createLinearSyncService(
       const reconciledById = new Map(
         reconciled.map((issue) => [issue.id, issue]),
       );
+
+      if (!deps.isCurrentSnapshot?.(currentRuntime) && deps.isCurrentSnapshot)
+        throw new StaleLinearSnapshotError();
+      activeIssueCount = issues.length;
 
       const changedProjects: string[] = [];
       const changedTasks = new Map<string, string>();
@@ -381,6 +403,9 @@ export function createLinearSyncService(
               changedTasks.set(task.id, task.projectId);
             }
           }
+          const assigneeChanged =
+            mapping !== undefined &&
+            JSON.stringify(mapping.assignee) !== JSON.stringify(issue.assignee);
           deps.mappings.upsertIssueMapping({
             linearIssueId: issue.id,
             taskId: task.id,
@@ -392,7 +417,9 @@ export function createLinearSyncService(
             linearProjectId: issue.project?.id ?? null,
             linearProjectName: issue.project?.name ?? null,
             active: true,
+            assignee: issue.assignee,
           });
+          if (assigneeChanged) changedTasks.set(task.id, task.projectId);
           const desiredLabelIds = issue.labelIds.map((linearLabelId) => {
             const labelMapping = deps.mappings.getLinearLabelMapping(
               linearLabelId,
@@ -472,11 +499,24 @@ export function createLinearSyncService(
               issue.archivedAt !== null ||
               issue.assignee?.id !== assigned.viewerId)
           ) {
-            deps.mappings.setIssueMappingActive(mapping.taskId, false);
+            deps.mappings.upsertIssueMapping({
+              ...mapping,
+              linearStateId: issue.state.id,
+              linearUpdatedAt: issue.updatedAt,
+              linearProjectId: issue.project?.id ?? null,
+              linearProjectName: issue.project?.name ?? null,
+              active: false,
+              assignee: issue.assignee,
+            });
+            if (task) changedTasks.set(task.id, task.projectId);
             deactivatedTasks++;
           }
         }
         deps.mappings.updateSyncState({
+          viewerId: assigned.viewerId,
+          viewerName: assigned.viewerName,
+          viewerDisplayName: assigned.viewerDisplayName,
+          apiKeyFingerprint: currentRuntime.apiKeyFingerprint,
           lastAttemptAt: attemptAt,
           lastSuccessfulSyncAt: attemptAt,
           lastError: null,
@@ -497,6 +537,22 @@ export function createLinearSyncService(
         deactivatedTasks,
       };
     } catch (cause) {
+      if (
+        cause instanceof StaleLinearSnapshotError ||
+        (runtime && deps.isCurrentSnapshot && !deps.isCurrentSnapshot(runtime))
+      ) {
+        return {
+          ok: false,
+          createdProjects: 0,
+          createdTasks: 0,
+          updatedTasks: 0,
+          deactivatedTasks: 0,
+          error: {
+            code: "LINEAR_API_ERROR",
+            message: "Linear credentials changed during synchronization",
+          },
+        };
+      }
       if (cause instanceof LinearRequestCanceled) throw cause;
       deps.warn?.(`Linear sync internal failure: ${diagnosticError(cause)}`);
       credentialsRejected =
@@ -547,7 +603,9 @@ export function createLinearSyncService(
       const state = deps.mappings.getSyncState();
       return {
         syncing,
-        viewerName,
+        viewerId: state.viewerId,
+        viewerName: state.viewerName,
+        viewerDisplayName: state.viewerDisplayName,
         activeIssueCount,
         retryAt: state.retryAt,
         lastSuccessfulSyncAt: state.lastSuccessfulSyncAt,

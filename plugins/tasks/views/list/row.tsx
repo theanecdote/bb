@@ -16,6 +16,7 @@ import {
   StatusEditor,
   TaskContextMenu,
 } from "./property-menus.js";
+import { LinearAssignee } from "../linear-assignee.js";
 
 /**
  * Every trailing-rail element shares this pill treatment (Linear-style), so
@@ -118,10 +119,14 @@ export interface TaskRowProps {
   labelsById: Map<string, Label>;
   /** Labels belonging to this task's project, for the context menu. */
   projectLabels: readonly Label[];
+  bbProjectNames: ReadonlyMap<string, string>;
   onEdit: EditFn;
   onOpen: () => void;
   /** A mutation for this row is in flight. */
   pending: boolean;
+  selected?: boolean;
+  onSelect?: (range: boolean) => void;
+  onBulkAction?: (action: "assign" | "start") => void;
 }
 
 /**
@@ -139,16 +144,26 @@ export function TaskRow({
   showProject,
   labelsById,
   projectLabels,
+  bbProjectNames,
   onEdit,
   onOpen,
   pending,
+  selected = false,
+  onSelect,
+  onBulkAction,
 }: TaskRowProps) {
   const [openMenu, setOpenMenu] = useState<"status" | "priority" | null>(null);
 
   return (
-    <TaskContextMenu task={task} onEdit={onEdit} projectLabels={projectLabels}>
+    <TaskContextMenu
+      task={task}
+      onEdit={onEdit}
+      projectLabels={projectLabels}
+      onBulkAction={onBulkAction}
+    >
       <div
         data-task-key={task.key}
+        data-task-id={task.id}
         aria-busy={pending || undefined}
         className={cn(
           // Narrow containers get a two-line hierarchy: status + full-width
@@ -156,11 +171,24 @@ export function TaskRow({
           // From @md up the same children lay out as the classic single flex
           // row (the grid placement classes are inert in flex), so desktop
           // keeps its exact 34px rows.
-          "relative grid w-full grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 border-b border-border-hairline px-3.5 py-1.5 text-left transition-opacity hover:bg-state-hover",
+          "relative grid w-full grid-cols-[auto_auto_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 border-b border-border-hairline px-3.5 py-1.5 text-left transition-opacity hover:bg-state-hover",
           "@md:flex @md:h-[34px] @md:py-0",
           pending && "opacity-70",
         )}
       >
+        <input
+          type="checkbox"
+          aria-label={`Select ${task.key}`}
+          checked={selected}
+          onChange={(event) =>
+            onSelect?.(
+              event.nativeEvent instanceof MouseEvent &&
+                event.nativeEvent.shiftKey,
+            )
+          }
+          onClick={(event) => event.stopPropagation()}
+          className="relative z-10 col-start-1 row-span-2 size-3.5 shrink-0 accent-primary"
+        />
         <button
           type="button"
           aria-label={`Open ${task.key}: ${task.title}`}
@@ -183,9 +211,9 @@ export function TaskRow({
           onEdit={onEdit}
           open={openMenu === "priority"}
           onOpenChange={(next) => setOpenMenu(next ? "priority" : null)}
-          className="col-start-1 row-start-2"
+          className="col-start-2 row-start-2"
         />
-        <span className="col-start-2 row-start-2 min-w-0 truncate text-xs tabular-nums text-subtle-foreground @max-md:max-w-32 @md:w-14 @md:shrink-0">
+        <span className="col-start-3 row-start-2 min-w-0 truncate text-xs tabular-nums text-subtle-foreground @max-md:max-w-32 @md:w-14 @md:shrink-0">
           {task.key}
         </span>
         <StatusEditor
@@ -193,12 +221,28 @@ export function TaskRow({
           onEdit={onEdit}
           open={openMenu === "status"}
           onOpenChange={(next) => setOpenMenu(next ? "status" : null)}
-          className="col-start-1 row-start-1"
+          className="col-start-2 row-start-1"
         />
-        <span className="col-start-2 col-span-2 row-start-1 min-w-0 truncate text-sm @md:flex-1">
+        <span className="col-start-3 col-span-2 row-start-1 min-w-0 truncate text-sm @md:flex-1">
           {task.title}
         </span>
-        <span className="col-start-3 row-start-2 flex min-w-0 items-center gap-1.5 justify-self-end text-xs text-subtle-foreground @max-md:overflow-hidden @md:shrink-0">
+        <span className="col-start-4 row-start-2 flex min-w-0 items-center gap-1.5 justify-self-end text-xs text-subtle-foreground @max-md:overflow-hidden @md:shrink-0">
+          {task.executionTarget ? (
+            <span
+              title={`Execution target (${task.executionTarget.source === "task" ? "task override" : "tracker project"})`}
+              className="max-w-32 truncate"
+            >
+              {bbProjectNames.get(task.executionTarget.bbProjectId) ??
+                task.executionTarget.bbProjectId}
+            </span>
+          ) : null}
+          {task.linearSource ? (
+            <LinearAssignee
+              assignee={task.linearSource.assignee ?? null}
+              compact
+              className="relative z-10 max-w-28"
+            />
+          ) : null}
           {meta ? <ActiveChip threads={meta.activeThreads} /> : null}
           <LabelChips task={task} labelsById={labelsById} />
           {task.dueDate !== null ? (

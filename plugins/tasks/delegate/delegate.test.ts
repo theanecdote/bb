@@ -1,5 +1,5 @@
 import {
-  createFakePluginHost,
+  createFakePluginHost as createFakePluginHostBase,
   makeThreadResponse,
 } from "@bb/plugin-sdk/testing";
 import { describe, expect, it, vi } from "vitest";
@@ -11,6 +11,21 @@ import { createLinearMappingStore } from "../linear/store";
 import type { LinearClient } from "../linear/types";
 import { delegationRpcContract } from "./contract";
 import { buildSeedPrompt, registerDelegation } from ".";
+
+function createFakePluginHost(
+  options: Parameters<typeof createFakePluginHostBase>[0],
+) {
+  return createFakePluginHostBase({
+    ...options,
+    sdk: {
+      ...options.sdk,
+      projects: {
+        list: async () => [{ id: "proj_bb" }, { id: "proj_tasks" }, { id: "proj_demo" }],
+        ...options.sdk?.projects,
+      },
+    },
+  });
+}
 
 function createTestPreset(
   store: ReturnType<typeof createStore>,
@@ -75,8 +90,10 @@ describe("task delegation", () => {
       linearStateId: "todo",
       linearUpdatedAt: "2026-08-08T00:00:00.000Z",
       active: true,
+      assignee: { id: "viewer", name: "Viewer", displayName: "Viewer", initials: "V", avatarUrl: null },
     });
     const client: LinearClient = {
+      viewer: vi.fn(async () => ({ id: "viewer", name: "Viewer", displayName: "Viewer", initials: "V", avatarUrl: null })),
       viewerAssignedIssues: vi.fn(),
       activeProjectIssues: vi.fn(),
       projects: vi.fn(),
@@ -599,7 +616,8 @@ describe("delegation seed prompt", () => {
       ## Project context
 
       - Name: Tasks plugin
-      - Linked bb project: proj_tasks
+      - BB execution project: proj_tasks
+      - Target source: tracker_project
 
       ## Sub-tasks
 

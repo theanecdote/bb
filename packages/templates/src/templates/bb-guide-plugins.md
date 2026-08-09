@@ -96,9 +96,14 @@ vault to remove that folder. Use `--workspace-host <id>` when a standalone
 CLI's working directory is on a non-primary host. Direct `write`, `mkdir`,
 `move`, and `remove` remain only as deprecated compatibility commands.
 
-The Tasks plugin is an opt-in official plugin bundled with the app:
-`bb plugin install tasks`. It adds a task tracker, agent delegation,
-and the `bb tasks` command. Common agent operations are:
+The Tasks plugin is an opt-in official plugin bundled with the app. Install it
+with `bb plugin install tasks`. It adds a task tracker, agent delegation, and
+the `bb tasks` command. `bb tasks assign <key...> [--bb-project <proj_...>]
+[--start --preset <name>]` assigns up to 25 tasks. Task-level BB project targets
+override the tracker-project link.
+Explicit assignment/dispatch of a mapped Linear issue reassigns its human owner
+to the authenticated viewer; BB agents are not Linear assignees. Results are
+per-task and can be partial. Common agent operations are:
 
   bb tasks show <key-or-id> [--json]
   bb tasks list [--project <prefix-or-id>] [filters...] [--sort manual|priority|due] [--limit 1-500] [--cursor <opaque>] [--json]
@@ -110,6 +115,8 @@ and the `bb tasks` command. Common agent operations are:
   bb tasks update <key-or-id> (--parent <parent-key-or-id> | --no-parent) [--json]
   bb tasks linear status [--json]
   bb tasks linear sync [--json]
+  bb tasks assign <key-or-id>... [--bb-project <proj_id>] [--start --preset <name>] [--json]
+  bb tasks execution-target list|set|clear <key-or-id>... [--json]
 
 Run `bb tasks --help` for project, folder, task, label, attachment, and demo-data
 commands, plus preset management, delegation, and attached-thread inspection.
@@ -121,8 +128,9 @@ an agent thread, otherwise the server's); pass `--machine <id-or-name>` to
 target another enrolled machine.
 Linear synchronization is configured only through the secret plugin setting
 `linearApiKey`; the Linear CLI commands neither accept nor print credentials.
-Mapped projects are import-only and must be linked to a BB project before
-delegation. Linear owns imported keys/numbers, title, description, priority,
+Mapped projects are import-only. Delegation uses a task-level execution target
+when set, or the tracker project's BB project link as a fallback. Linear owns
+imported keys/numbers, title, description, priority,
 due date, and workflow status; BB owns labels, hierarchy, color, local comments,
 and attached threads. Mapped-task attachments are refused. `bb tasks comment`
 posts user comments to Linear, while agent/system comments and Linear's existing

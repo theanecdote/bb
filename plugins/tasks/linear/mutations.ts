@@ -1,6 +1,7 @@
 import type { Comment, Task, TasksStore, UpdateTaskInput } from "../db";
 import type {
   LinearClient,
+  LinearIssue,
   LinearIssueUpdate,
   LinearWorkflowState,
 } from "./types";
@@ -18,12 +19,22 @@ export class LinearMutationError extends Error {
   constructor(
     readonly code:
       | "linear_write_failed"
-      | "linear_rate_limited" = "linear_write_failed",
+      | "linear_rate_limited"
+      | "inactive_mapping" = "linear_write_failed",
     message = "Linear rejected the task change. BB was not changed.",
     readonly retryAt?: string,
   ) {
     super(message);
     this.name = "LinearMutationError";
+  }
+}
+
+export class LinearViewerChangedError extends Error {
+  readonly code = "viewer_changed" as const;
+
+  constructor() {
+    super("The authenticated Linear viewer changed; review and confirm again.");
+    this.name = "LinearViewerChangedError";
   }
 }
 
@@ -38,7 +49,7 @@ export class LinearAttachmentError extends Error {
 
 const inactiveMappingError = () =>
   new LinearMutationError(
-    "linear_write_failed",
+    "inactive_mapping",
     "This task is a read-only historical Linear mapping. Edit the current mapped task instead.",
   );
 
@@ -68,6 +79,11 @@ export interface LinearMutationBridge {
   assertAttachmentAllowed(taskId: string): void;
   isMappedTask(taskId: string): boolean;
   isMappedProject(projectId: string): boolean;
+  persistedViewerId(): string | null;
+  claimTask(
+    taskId: string,
+    expectedViewerId?: string | null,
+  ): Promise<{ claimed: boolean; viewerId: string }>;
   recordSyncDiagnostic(
     code: "LINEAR_MAPPING_ERROR" | "LINEAR_RATE_LIMITED" | "LINEAR_API_ERROR",
     message: string,
@@ -78,6 +94,7 @@ export interface LinearMutationBridge {
 export interface LinearClientSnapshot {
   generation: number;
   client: LinearClient;
+  apiKeyFingerprint: string;
 }
 
 const priorityToLinear = {
@@ -101,6 +118,7 @@ export function createLinearMutationBridge(deps: {
   client: LinearClient | (() => Promise<LinearClientSnapshot>);
   mappings: LinearMappingStore;
   stateCacheMs?: number;
+  isCurrentSnapshot?: (snapshot: LinearClientSnapshot) => boolean;
 }): LinearMutationBridge {
   const stateCache = new Map<
     number,
@@ -114,7 +132,7 @@ export function createLinearMutationBridge(deps: {
   const snapshot = async (): Promise<LinearClientSnapshot> =>
     typeof deps.client === "function"
       ? deps.client()
-      : { generation: 0, client: deps.client };
+      : { generation: 0, client: deps.client, apiKeyFingerprint: "static" };
 
   const statesForTeam = async (
     runtime: LinearClientSnapshot,
@@ -169,6 +187,67 @@ export function createLinearMutationBridge(deps: {
     clearWorkflowStateCache() {
       stateCache.clear();
       stateFlights.clear();
+    },
+    persistedViewerId() {
+      return deps.mappings.getSyncState().viewerId;
+    },
+    async claimTask(taskId, expectedViewerId) {
+      const mapping = deps.mappings.getIssueMappingByTask(taskId);
+      if (!mapping) return { claimed: false, viewerId: "" };
+      if (!mapping.active) throw inactiveMappingError();
+      const runtime = await snapshot();
+      const persisted = deps.mappings.getSyncState();
+      let viewer: { id: string };
+      try {
+        viewer =
+          persisted.apiKeyFingerprint === runtime.apiKeyFingerprint &&
+          persisted.viewerId
+            ? { id: persisted.viewerId }
+            : await runtime.client.viewer();
+      } catch (error) {
+        if (
+          error instanceof LinearApiError &&
+          error.code === "LINEAR_RATE_LIMITED"
+        )
+          throw new LinearMutationError(
+            "linear_rate_limited",
+            error.message,
+            error.retryAt?.toISOString(),
+          );
+        throw new LinearMutationError();
+      }
+      if (!(deps.isCurrentSnapshot?.(runtime) ?? true))
+        throw new LinearViewerChangedError();
+      if (expectedViewerId !== undefined && viewer.id !== expectedViewerId)
+        throw new LinearViewerChangedError();
+      if (mapping.assignee?.id === viewer.id)
+        return { claimed: false, viewerId: viewer.id };
+      let issue: LinearIssue;
+      try {
+        issue = await runtime.client.updateIssue(mapping.linearIssueId, {
+          assigneeId: viewer.id,
+        });
+      } catch (error) {
+        if (
+          error instanceof LinearApiError &&
+          error.code === "LINEAR_RATE_LIMITED"
+        )
+          throw new LinearMutationError(
+            "linear_rate_limited",
+            error.message,
+            error.retryAt?.toISOString(),
+          );
+        throw new LinearMutationError();
+      }
+      if (!(deps.isCurrentSnapshot?.(runtime) ?? true))
+        throw new LinearViewerChangedError();
+      deps.mappings.upsertIssueMapping({
+        ...mapping,
+        assignee: issue.assignee,
+        linearStateId: issue.state.id,
+        linearUpdatedAt: issue.updatedAt,
+      });
+      return { claimed: true, viewerId: viewer.id };
     },
     async prepareTaskMutation(current, patch, origin) {
       const mapping = deps.mappings.getIssueMappingByTask(current.id);

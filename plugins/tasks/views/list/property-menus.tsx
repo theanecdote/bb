@@ -289,11 +289,13 @@ export function TaskContextMenu({
   task,
   onEdit,
   projectLabels,
+  onBulkAction,
   children,
 }: {
   task: Task;
   onEdit: EditFn;
   projectLabels: readonly Label[];
+  onBulkAction?: (action: "assign" | "start") => void;
   children: ReactNode;
 }) {
   const toggleLabel = (labelId: string) => {
@@ -306,6 +308,13 @@ export function TaskContextMenu({
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-44">
+        {onBulkAction ? (
+          <>
+            <ContextMenuItem onSelect={() => onBulkAction("assign")}>Assign selected</ContextMenuItem>
+            <ContextMenuItem onSelect={() => onBulkAction("start")}>Assign &amp; start selected</ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        ) : null}
         <ContextMenuSub>
           <ContextMenuSubTrigger>
             <StatusIcon status={task.status} />

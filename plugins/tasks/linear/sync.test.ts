@@ -1,7 +1,7 @@
 import { createFakePluginHost } from "@bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "../api/index.js";
-import { DEFAULT_COLOR } from "../views/manage/shared.js";
+import { DEFAULT_COLOR } from "../shared/project-metadata.js";
 import { createLinearMappingStore } from "./store.js";
 import { createLinearSyncService } from "./sync.js";
 import { LinearApiError, LinearRequestCanceled } from "./client.js";
@@ -41,9 +41,11 @@ function setup(active: LinearIssue[] = [issue()]) {
   const store = createStore(database);
   const mappings = createLinearMappingStore(database);
   const client: LinearClient = {
+    viewer: vi.fn(async () => ({ id: "viewer", name: "Viewer" })),
     viewerAssignedIssues: vi.fn(async () => ({
       viewerId: "viewer",
       viewerName: "Viewer",
+      viewerDisplayName: "Viewer Display",
       issues: active,
     })),
     projects: vi.fn(async () =>
@@ -88,7 +90,16 @@ function setup(active: LinearIssue[] = [issue()]) {
     publishProjectChanged: projectEvents,
     now: () => new Date("2026-08-08T12:00:00.000Z"),
   });
-  return { store, mappings, client, service, taskEvents, projectEvents, warn };
+  return {
+    database,
+    store,
+    mappings,
+    client,
+    service,
+    taskEvents,
+    projectEvents,
+    warn,
+  };
 }
 
 describe("Linear projection and reconciliation", () => {
@@ -147,7 +158,7 @@ describe("Linear projection and reconciliation", () => {
     }).nextCursor;
     await h.service.sync();
     expect(h.warn).toHaveBeenCalledTimes(1);
-    expect(h.taskEvents).toHaveBeenCalledTimes(1);
+    expect(h.taskEvents).toHaveBeenCalledTimes(2);
     expect(() =>
       h.store.tasks.listTasksPage({
         projectId: project.id,
@@ -483,6 +494,39 @@ describe("Linear projection and reconciliation", () => {
     });
   });
 
+  it("persists viewer identity and key fingerprint for status after service recreation", async () => {
+    const h = setup([]);
+    const service = createLinearSyncService({
+      client: async () => ({
+        client: h.client,
+        apiKeyFingerprint: "fingerprint-a",
+      }),
+      mappings: h.mappings,
+      store: h.store,
+    });
+    await service.sync();
+
+    expect(h.mappings.getSyncState()).toMatchObject({
+      viewerId: "viewer",
+      viewerName: "Viewer",
+      viewerDisplayName: "Viewer Display",
+      apiKeyFingerprint: "fingerprint-a",
+    });
+    const successfulAt = h.mappings.getSyncState().lastSuccessfulSyncAt;
+    const reloadedMappings = createLinearMappingStore(h.database);
+    const recreated = createLinearSyncService({
+      client: h.client,
+      mappings: reloadedMappings,
+      store: h.store,
+    });
+    expect(recreated.getStatus()).toMatchObject({
+      viewerId: "viewer",
+      viewerName: "Viewer",
+      viewerDisplayName: "Viewer Display",
+      lastSuccessfulSyncAt: successfulAt,
+    });
+  });
+
   it("does not persist caller cancellation as an API failure", async () => {
     const h = setup([]);
     vi.mocked(h.client.viewerAssignedIssues).mockRejectedValueOnce(
@@ -526,5 +570,126 @@ describe("Linear projection and reconciliation", () => {
     release();
     await flight;
     expect(second.viewerAssignedIssues).not.toHaveBeenCalled();
+  });
+
+  it("discards a completed snapshot after its credential generation changes", async () => {
+    const h = setup();
+    let currentGeneration = 1;
+    let release!: () => void;
+    vi.mocked(h.client.viewerAssignedIssues).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              viewerId: "viewer-a",
+              viewerName: "A",
+              issues: [issue()],
+            });
+        }),
+    );
+    const service = createLinearSyncService({
+      client: async () => ({
+        generation: currentGeneration,
+        apiKeyFingerprint: `key-${currentGeneration}`,
+        client: h.client,
+      }),
+      isCurrentSnapshot: (snapshot) =>
+        snapshot.generation === currentGeneration,
+      mappings: h.mappings,
+      store: h.store,
+    });
+
+    const oldFlight = service.sync();
+    await vi.waitFor(() =>
+      expect(h.client.viewerAssignedIssues).toHaveBeenCalledOnce(),
+    );
+    currentGeneration = 2;
+    h.mappings.clearViewerIdentity();
+    release();
+    await expect(oldFlight).resolves.toMatchObject({ ok: false });
+    expect(h.mappings.getSyncState().viewerId).toBeNull();
+    expect(h.store.tasks.listTasks({})).toHaveLength(0);
+
+    vi.mocked(h.client.viewerAssignedIssues).mockResolvedValueOnce({
+      viewerId: "viewer-b",
+      viewerName: "B",
+      issues: [],
+    });
+    await expect(service.sync()).resolves.toMatchObject({ ok: true });
+    expect(h.mappings.getSyncState()).toMatchObject({
+      viewerId: "viewer-b",
+      apiKeyFingerprint: "key-2",
+    });
+  });
+
+  it("discards an old credential request failure before mutating sync state", async () => {
+    const h = setup();
+    let currentGeneration = 1;
+    let rejectOldRequest!: (error: Error) => void;
+    vi.mocked(h.client.viewerAssignedIssues).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectOldRequest = reject;
+        }),
+    );
+    const service = createLinearSyncService({
+      client: async () => ({
+        generation: currentGeneration,
+        apiKeyFingerprint: `key-${currentGeneration}`,
+        client: h.client,
+      }),
+      isCurrentSnapshot: (snapshot) =>
+        snapshot.generation === currentGeneration,
+      mappings: h.mappings,
+      store: h.store,
+      warn: h.warn,
+    });
+
+    const oldFlight = service.sync();
+    await vi.waitFor(() =>
+      expect(h.client.viewerAssignedIssues).toHaveBeenCalledOnce(),
+    );
+    currentGeneration = 2;
+    h.mappings.clearViewerIdentity();
+    rejectOldRequest(
+      Object.assign(new Error("old key rejected"), {
+        rejectedCredentials: true,
+      }),
+    );
+
+    await expect(oldFlight).resolves.toMatchObject({ ok: false });
+    expect(service.getStatus()).toMatchObject({
+      viewerId: null,
+      viewerName: null,
+      viewerDisplayName: null,
+      activeIssueCount: 0,
+      lastAttemptAt: null,
+      lastError: null,
+    });
+    expect(service.rejectedCredentials()).toBe(false);
+    expect(h.mappings.getSyncState()).toMatchObject({
+      viewerId: null,
+      apiKeyFingerprint: null,
+      lastAttemptAt: null,
+      lastError: null,
+    });
+    expect(h.store.tasks.listProjects()).toHaveLength(0);
+    expect(h.store.tasks.listTasks({})).toHaveLength(0);
+    expect(h.mappings.listLinearProjects().projects).toHaveLength(0);
+    expect(h.warn).not.toHaveBeenCalled();
+
+    vi.mocked(h.client.viewerAssignedIssues).mockResolvedValueOnce({
+      viewerId: "viewer-b",
+      viewerName: "B",
+      viewerDisplayName: "Viewer B",
+      issues: [],
+    });
+    await expect(service.sync()).resolves.toMatchObject({ ok: true });
+    expect(service.getStatus()).toMatchObject({
+      viewerId: "viewer-b",
+      viewerName: "B",
+      lastError: null,
+    });
+    expect(h.mappings.getSyncState().apiKeyFingerprint).toBe("key-2");
   });
 });

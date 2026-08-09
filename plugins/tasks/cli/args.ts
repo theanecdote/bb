@@ -20,6 +20,7 @@ const VALUELESS_FLAGS = new Set([
   "no-parent",
   "notify",
   "remove-references",
+  "start",
   "unlink-bb-project",
   "yes",
 ]);

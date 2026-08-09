@@ -30,6 +30,7 @@ import {
 import { Button } from "@bb/shared-ui/button";
 import { Icon } from "@bb/shared-ui/icon";
 import { TasksRefreshProvider } from "./refresh.js";
+import { hasOpenOverlay, isEditableTarget } from "./keyboard.js";
 
 /** Below this container width (panel splits, not the window) the sidebar
     auto-collapses. */
@@ -40,28 +41,6 @@ const SIDEBAR_AUTO_COLLAPSE_WIDTH = 720;
     Matches the rows' two-line breakpoint (@md, 448px) so the whole surface
     flips to its phone layout at one width. */
 const BOARD_MIN_WIDTH = 448;
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target.isContentEditable
-  );
-}
-
-/**
- * True while any overlay (dialog/lightbox, dropdown menu, select listbox) is
- * open; both quick-create and Esc-to-back must yield to overlays. Radix and
- * the attachments lightbox all render `role` overlays only while open.
- */
-function hasOpenOverlay(): boolean {
-  return (
-    document.querySelector(
-      '[role="dialog"], [role="menu"], [role="listbox"]',
-    ) !== null
-  );
-}
 
 /**
  * Accessible shell for the narrow-container sidebar drawer: dialog semantics,

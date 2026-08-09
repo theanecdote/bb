@@ -1,4 +1,5 @@
 import type { BbPluginApi } from "@bb/plugin-sdk";
+import { createHash } from "node:crypto";
 import type { TasksApiStore } from "../api/index.js";
 import { publishProjectsChanged, publishTasksChanged } from "../api/index.js";
 import { createLinearClient } from "./client.js";
@@ -28,6 +29,47 @@ export interface LinearRuntime {
   ): ReturnType<LinearMappingStore["listBlockingRelationsByTask"]>;
 }
 
+export function createLinearClientSnapshotCache(
+  readConfiguredKey: () => Promise<string | null>,
+  createClient: (key: string) => LinearClient = (key) =>
+    createLinearClient({ apiKey: key }),
+) {
+  let cached: { key: string; snapshot: LinearClientSnapshot } | null = null;
+  let generation = 0;
+
+  return {
+    async get(): Promise<LinearClientSnapshot> {
+      while (true) {
+        const readGeneration = generation;
+        const key = await readConfiguredKey();
+        if (readGeneration !== generation) continue;
+        if (!key)
+          throw needsConfiguration(
+            "Configure the Linear API key and reload the plugin.",
+          );
+        if (cached?.key === key) return cached.snapshot;
+        const snapshot = {
+          generation: readGeneration,
+          apiKeyFingerprint: createHash("sha256").update(key).digest("hex"),
+          client: createClient(key),
+        };
+        cached = { key, snapshot };
+        return snapshot;
+      }
+    },
+    invalidate() {
+      cached = null;
+      generation += 1;
+    },
+    isCurrent(snapshot: { generation?: number; apiKeyFingerprint: string }) {
+      return (
+        snapshot.generation === generation &&
+        cached?.snapshot.apiKeyFingerprint === snapshot.apiKeyFingerprint
+      );
+    },
+  };
+}
+
 export function registerLinearIntegration(
   bb: BbPluginApi,
   store: TasksApiStore,
@@ -42,27 +84,16 @@ export function registerLinearIntegration(
       secret: true,
     },
   });
-  let client: LinearClient | null = null;
-  let clientGeneration = 0;
-
   const configuredKey = async () =>
     (await settings.get()).linearApiKey?.trim() || null;
-  const getClientSnapshot = async (): Promise<LinearClientSnapshot> => {
-    const key = await configuredKey();
-    if (!key)
-      throw needsConfiguration(
-        "Configure the Linear API key and reload the plugin.",
-      );
-    return {
-      generation: clientGeneration,
-      client: (client ??= createLinearClient({ apiKey: key })),
-    };
-  };
+  const clientSnapshots = createLinearClientSnapshotCache(configuredKey);
+  const getClientSnapshot = () => clientSnapshots.get();
   const service = createLinearSyncService({
     // Resolve once at the start of a flight so key rotation cannot mix clients.
-    client: async () => (await getClientSnapshot()).client,
+    client: getClientSnapshot,
     mappings,
     store,
+    isCurrentSnapshot: (snapshot) => clientSnapshots.isCurrent(snapshot),
     publishProjectChanged: (id) => publishProjectsChanged(bb, id),
     publishTaskChanged: (taskId, projectId) =>
       publishTasksChanged(bb, taskId, projectId),
@@ -71,11 +102,13 @@ export function registerLinearIntegration(
   const mutations = createLinearMutationBridge({
     client: getClientSnapshot,
     mappings,
+    isCurrentSnapshot: (snapshot) => clientSnapshots.isCurrent(snapshot),
   });
   settings.onChange(() => {
-    client = null;
-    clientGeneration += 1;
+    clientSnapshots.invalidate();
     mutations.clearWorkflowStateCache();
+    mappings.clearViewerIdentity();
+    bb.realtime.publish("linear:changed", null);
   });
 
   const sync = async (signal?: AbortSignal) => {

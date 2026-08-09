@@ -104,6 +104,12 @@ function renderList(fixture: ListFixture) {
     {
       rpc: {
         listProjects: () => ({ projects: [project] }),
+        listBbProjects: () => ({
+          bbProjects: [
+            { id: "proj_override", name: "Override workspace" },
+            { id: "proj_fallback", name: "Fallback workspace" },
+          ],
+        }),
         listFolders: () => ({ folders: [] }),
         listPresets: () => ({ presets: [] }),
         sidebarSummary: () => ({ projects: [] }),
@@ -182,6 +188,32 @@ describe("list-row Active chip", () => {
 });
 
 describe("list-row metadata rail", () => {
+  it("renders task overrides and tracker-project fallbacks with source titles", async () => {
+    const overridden = {
+      ...task(1),
+      executionTarget: {
+        bbProjectId: "proj_override",
+        source: "task" as const,
+      },
+    };
+    const fallback = {
+      ...task(2),
+      executionTarget: {
+        bbProjectId: "proj_fallback",
+        source: "tracker_project" as const,
+      },
+    };
+    const { slot } = renderList({ tasks: [overridden, fallback] });
+    await slot.findByText("TSK-1");
+
+    expect(
+      slot.getByTitle("Execution target (task override)").textContent,
+    ).toBe("Override workspace");
+    expect(
+      slot.getByTitle("Execution target (tracker project)").textContent,
+    ).toBe("Fallback workspace");
+  });
+
   it("fetches no comment/attachment data and renders no counts", async () => {
     const { slot, calls } = renderList({ ok: true, tasks: [task(1), task(2)] });
     await slot.findByText("TSK-1");

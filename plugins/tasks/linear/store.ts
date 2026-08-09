@@ -20,6 +20,13 @@ export interface LinearIssueMapping {
   linearProjectId: string | null;
   linearProjectName: string | null;
   active: boolean;
+  assignee: {
+    id: string;
+    name: string;
+    displayName: string;
+    initials: string;
+    avatarUrl: string | null;
+  } | null;
 }
 
 export interface LinearProjectSummary {
@@ -60,6 +67,10 @@ export interface LinearBlockingRelation {
 }
 
 export interface LinearSyncState {
+  viewerId: string | null;
+  viewerName: string | null;
+  viewerDisplayName: string | null;
+  apiKeyFingerprint: string | null;
   lastSuccessfulSyncAt: string | null;
   lastAttemptAt: string | null;
   lastError: string | null;
@@ -89,6 +100,11 @@ interface IssueRow {
   linear_project_id: string | null;
   linear_project_name: string | null;
   active: number;
+  assignee_id: string | null;
+  assignee_name: string | null;
+  assignee_display_name: string | null;
+  assignee_initials: string | null;
+  assignee_avatar_url: string | null;
 }
 
 interface ProjectSummaryRow {
@@ -129,6 +145,10 @@ interface BlockingRelationRow {
 }
 
 interface SyncRow {
+  viewer_id: string | null;
+  viewer_name: string | null;
+  viewer_display_name: string | null;
+  api_key_fingerprint: string | null;
   last_successful_sync_at: string | null;
   last_attempt_at: string | null;
   last_error: string | null;
@@ -154,6 +174,16 @@ const issueFromRow = (row: IssueRow): LinearIssueMapping => ({
   linearProjectId: row.linear_project_id,
   linearProjectName: row.linear_project_name,
   active: row.active === 1,
+  assignee:
+    row.assignee_id === null
+      ? null
+      : {
+          id: row.assignee_id,
+          name: row.assignee_name!,
+          displayName: row.assignee_display_name!,
+          initials: row.assignee_initials!,
+          avatarUrl: row.assignee_avatar_url,
+        },
 });
 
 export function createLinearMappingStore(db: PluginDatabase) {
@@ -198,13 +228,19 @@ export function createLinearMappingStore(db: PluginDatabase) {
       string | null,
       string | null,
       number,
+      string | null,
+      string | null,
+      string | null,
+      string | null,
+      string | null,
     ]
   >(`
     INSERT INTO linear_issue_tasks (
       linear_issue_id, task_id, linear_team_id, identifier, url,
       linear_state_id, linear_updated_at, linear_project_id,
-      linear_project_name, active
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      linear_project_name, active, assignee_id, assignee_name,
+      assignee_display_name, assignee_initials, assignee_avatar_url
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(task_id) DO UPDATE SET
       linear_issue_id = excluded.linear_issue_id,
       linear_team_id = excluded.linear_team_id,
@@ -214,7 +250,11 @@ export function createLinearMappingStore(db: PluginDatabase) {
       linear_updated_at = excluded.linear_updated_at,
       linear_project_id = excluded.linear_project_id,
       linear_project_name = excluded.linear_project_name,
-      active = excluded.active
+      active = excluded.active,
+      assignee_id = excluded.assignee_id, assignee_name = excluded.assignee_name,
+      assignee_display_name = excluded.assignee_display_name,
+      assignee_initials = excluded.assignee_initials,
+      assignee_avatar_url = excluded.assignee_avatar_url
   `);
   const setActiveByTask = db.prepare<[number, string]>(
     "UPDATE linear_issue_tasks SET active = ? WHERE task_id = ?",
@@ -314,7 +354,7 @@ export function createLinearMappingStore(db: PluginDatabase) {
     WHERE active = 1 AND linear_project_id IS NULL
   `);
   const getSync = db.prepare<[], SyncRow>(
-    "SELECT last_successful_sync_at, last_attempt_at, last_error, last_error_code, retry_at FROM linear_sync_state WHERE id = 1",
+    "SELECT * FROM linear_sync_state WHERE id = 1",
   );
   const updateSync = db.prepare<
     [
@@ -323,11 +363,22 @@ export function createLinearMappingStore(db: PluginDatabase) {
       string | null,
       LinearSyncState["lastErrorCode"],
       string | null,
+      string | null,
+      string | null,
+      string | null,
+      string | null,
     ]
   >(`
     UPDATE linear_sync_state SET
       last_successful_sync_at = ?, last_attempt_at = ?, last_error = ?,
-      last_error_code = ?, retry_at = ?
+      last_error_code = ?, retry_at = ?, viewer_id = ?, viewer_name = ?,
+      viewer_display_name = ?, api_key_fingerprint = ?
+    WHERE id = 1
+  `);
+  const clearViewerIdentity = db.prepare(`
+    UPDATE linear_sync_state SET
+      viewer_id = NULL, viewer_name = NULL, viewer_display_name = NULL,
+      api_key_fingerprint = NULL
     WHERE id = 1
   `);
 
@@ -394,6 +445,11 @@ export function createLinearMappingStore(db: PluginDatabase) {
         mapping.linearProjectId,
         mapping.linearProjectName,
         mapping.active ? 1 : 0,
+        mapping.assignee?.id ?? null,
+        mapping.assignee?.name ?? null,
+        mapping.assignee?.displayName ?? null,
+        mapping.assignee?.initials ?? null,
+        mapping.assignee?.avatarUrl ?? null,
       );
       return issueFromRow(getIssueByTask.get(mapping.taskId)!);
     },
@@ -518,12 +574,19 @@ export function createLinearMappingStore(db: PluginDatabase) {
       const row = getSync.get();
       if (!row) throw new Error("Linear sync state is not initialized");
       return {
+        viewerId: row.viewer_id,
+        viewerName: row.viewer_name,
+        viewerDisplayName: row.viewer_display_name,
+        apiKeyFingerprint: row.api_key_fingerprint,
         lastSuccessfulSyncAt: row.last_successful_sync_at,
         lastAttemptAt: row.last_attempt_at,
         lastError: row.last_error,
         lastErrorCode: row.last_error_code,
         retryAt: row.retry_at,
       };
+    },
+    clearViewerIdentity() {
+      clearViewerIdentity.run();
     },
     updateSyncState(state: LinearSyncState) {
       updateSync.run(
@@ -532,6 +595,10 @@ export function createLinearMappingStore(db: PluginDatabase) {
         state.lastError,
         state.lastErrorCode,
         state.retryAt,
+        state.viewerId,
+        state.viewerName,
+        state.viewerDisplayName,
+        state.apiKeyFingerprint,
       );
       return this.getSyncState();
     },
