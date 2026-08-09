@@ -15,6 +15,7 @@ export type TasksRpc = ReturnType<typeof useTasksRpc>;
 
 export interface TaskListQuery {
   projectId?: string;
+  bbProjectId?: string;
   linearProjectId?: string | null;
   statuses?: TaskStatus[];
   priorities?: TaskPriority[];

@@ -3,12 +3,12 @@ import type {
   PluginMessageDirectiveProps,
   PluginThreadPanelProps,
 } from "@bb/plugin-sdk";
-import { useBbNavigate, useRealtime } from "@bb/plugin-sdk/app";
+import { useBbContext, useBbNavigate, useRealtime } from "@bb/plugin-sdk/app";
 import { Button } from "@bb/shared-ui/button";
 import { Icon } from "@bb/shared-ui/icon";
 import { Skeleton } from "@bb/shared-ui/skeleton";
 import type { Task } from "../../shared/contract.js";
-import { useTasksRpc } from "../../shell/data.js";
+import { listAllTasks, useTasksQuery, useTasksRpc } from "../../shell/data.js";
 import { TasksRefreshProvider } from "../../shell/refresh.js";
 import { PANEL_PATH, tasksRouteToSubPath } from "../../shell/routes.js";
 import { DetailView } from "../detail/index.js";
@@ -292,33 +292,183 @@ export function TaskDirectiveCard({ attributes }: PluginMessageDirectiveProps) {
  * composition (editing, comments, attachments, delegation) rendered
  * panel-sized — TaskDetail's own container queries adapt the layout.
  */
+function TaskPanelDetail({
+  taskKey,
+  onBack,
+}: {
+  taskKey: string;
+  onBack?: () => void;
+}) {
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pb-2">
+        {onBack ? (
+          <Button
+            className="size-8 shrink-0"
+            size="icon"
+            variant="ghost"
+            aria-label="Back to project tasks"
+            onClick={onBack}
+          >
+            <Icon name="ChevronLeft" className="size-4" />
+          </Button>
+        ) : null}
+        <div className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+          {taskKey}
+        </div>
+        <OpenInTasksButton
+          label={`Open ${taskKey} in Tasks`}
+          subPath={taskDetailSubPath(taskKey)}
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <DetailView taskKey={taskKey} />
+      </div>
+    </div>
+  );
+}
+
+function ProjectTaskList({
+  bbProjectId,
+  onOpen,
+}: {
+  bbProjectId: string;
+  onOpen: (taskKey: string) => void;
+}) {
+  const result = useTasksQuery(
+    async (rpc) => {
+      const [tasks, projects] = await Promise.all([
+        listAllTasks(rpc, {
+          bbProjectId,
+          statuses: ["backlog", "todo", "in_progress", "in_review"],
+          parentTaskId: null,
+          sort: "priority",
+        }),
+        rpc.call("listBbProjects"),
+      ]);
+      return {
+        tasks,
+        projectName:
+          projects.bbProjects.find((project) => project.id === bbProjectId)
+            ?.name ?? "Project tasks",
+      };
+    },
+    ["tasks:changed", "projects:changed", "linear:changed"],
+    [bbProjectId],
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pb-2">
+        <div className="min-w-0 flex-1 truncate text-sm font-medium">
+          {result.data?.projectName ?? "Project tasks"}
+        </div>
+        {result.data ? (
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {result.data.tasks.length}
+          </span>
+        ) : null}
+        <Button
+          className="size-8 shrink-0"
+          size="icon"
+          variant="ghost"
+          aria-label="Refresh project tasks"
+          disabled={result.isLoading}
+          onClick={result.refresh}
+        >
+          <Icon name="RotateCcw" className="size-4" />
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {result.isLoading && !result.data ? (
+          <div
+            aria-label="Loading project tasks"
+            role="status"
+            className="space-y-2 py-3"
+          >
+            {Array.from({ length: 5 }, (_, index) => (
+              <Skeleton key={index} className="h-9 w-full" />
+            ))}
+          </div>
+        ) : result.error && !result.data ? (
+          <div className="py-6 text-center text-sm text-muted-foreground">
+            <p>Couldn't load project tasks.</p>
+            <Button
+              className="mt-2"
+              size="sm"
+              variant="outline"
+              onClick={result.refresh}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : result.data?.tasks.length === 0 ? (
+          <div className="py-6 text-center text-sm text-muted-foreground">
+            No unfinished tasks target this BB project.
+          </div>
+        ) : (
+          <div className="divide-y divide-border-hairline">
+            {result.data?.tasks.map((task) => (
+              <button
+                key={task.id}
+                type="button"
+                className="flex w-full items-center gap-2 px-1 py-2 text-left hover:bg-state-hover"
+                aria-label={`Open ${task.key}: ${task.title}`}
+                onClick={() => onOpen(task.key)}
+              >
+                <StatusIcon status={task.status} />
+                <span className="w-16 shrink-0 truncate font-mono text-xs text-muted-foreground">
+                  {task.key}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  {task.title}
+                </span>
+                {task.priority !== "none" ? (
+                  <PriorityIcon priority={task.priority} />
+                ) : null}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function TaskEmbedPanelContent({ params }: PluginThreadPanelProps) {
+  const context = useBbContext();
   const taskKey =
     isRecord(params) && typeof params.taskKey === "string"
       ? params.taskKey
       : null;
-  if (taskKey === null || !TASK_KEY_PATTERN.test(taskKey.trim())) {
+  const initialTaskKey =
+    taskKey !== null && TASK_KEY_PATTERN.test(taskKey.trim())
+      ? taskKey.trim()
+      : null;
+  const [selectedTaskKey, setSelectedTaskKey] = useState(initialTaskKey);
+
+  if (selectedTaskKey !== null) {
+    return (
+      <TaskPanelDetail
+        taskKey={selectedTaskKey}
+        onBack={
+          initialTaskKey === null ? () => setSelectedTaskKey(null) : undefined
+        }
+      />
+    );
+  }
+  if (context.projectId === null) {
     return (
       <div className="p-3 text-sm text-muted-foreground">
-        Open a task card from a message to view it here.
+        Open Tasks from a BB project to view its linked work.
       </div>
     );
   }
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pb-2">
-        <div className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
-          {taskKey.trim()}
-        </div>
-        <OpenInTasksButton
-          label={`Open ${taskKey.trim()} in Tasks`}
-          subPath={taskDetailSubPath(taskKey.trim())}
-        />
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <DetailView taskKey={taskKey.trim()} />
-      </div>
-    </div>
+    <ProjectTaskList
+      bbProjectId={context.projectId}
+      onOpen={setSelectedTaskKey}
+    />
   );
 }
 

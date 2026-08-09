@@ -1186,6 +1186,7 @@ export function registerHandlers(
       try {
         const page = store.tasks.listTasksPage({
           projectId: input.projectId,
+          bbProjectId: input.bbProjectId,
           linearProjectId: input.linearProjectId,
           statuses: input.statuses,
           priorities: input.priorities,
