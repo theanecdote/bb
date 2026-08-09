@@ -147,7 +147,7 @@ describe("Linear projection and reconciliation", () => {
     }).nextCursor;
     await h.service.sync();
     expect(h.warn).toHaveBeenCalledTimes(1);
-    expect(h.taskEvents).toHaveBeenCalledTimes(1);
+    expect(h.taskEvents).toHaveBeenCalledTimes(2);
     expect(() =>
       h.store.tasks.listTasksPage({
         projectId: project.id,

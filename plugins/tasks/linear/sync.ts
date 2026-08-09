@@ -15,7 +15,9 @@ export type LinearSyncErrorCode =
 
 export interface LinearSyncStatus {
   syncing: boolean;
+  viewerId: string | null;
   viewerName: string | null;
+  viewerDisplayName: string | null;
   activeIssueCount: number;
   retryAt: string | null;
   lastSuccessfulSyncAt: string | null;
@@ -44,7 +46,11 @@ export interface LinearSyncService {
 }
 
 export interface LinearSyncDependencies {
-  client: LinearClient | (() => Promise<LinearClient>);
+  client:
+    | LinearClient
+    | (() => Promise<
+        LinearClient | { client: LinearClient; apiKeyFingerprint: string }
+      >);
   mappings: LinearMappingStore;
   store: TasksApiStore;
   publishProjectChanged?: (projectId: string) => void;
@@ -127,7 +133,6 @@ export function createLinearSyncService(
   let syncing = false;
   const warnedStateIds = new Set<string>();
   let volatileError: LinearSyncStatus["lastError"] = null;
-  let viewerName: string | null = null;
   let activeIssueCount = 0;
   let credentialsRejected = false;
   const now = () => (deps.now ?? (() => new Date()))().toISOString();
@@ -189,8 +194,13 @@ export function createLinearSyncService(
   async function run(signal?: AbortSignal): Promise<LinearSyncResult> {
     const attemptAt = now();
     try {
-      const client =
+      const selected =
         typeof deps.client === "function" ? await deps.client() : deps.client;
+      const runtime =
+        "client" in selected
+          ? selected
+          : { client: selected, apiKeyFingerprint: "static" };
+      const { client } = runtime;
       // All network work and all validation happen before the first mutation.
       const assigned = await client.viewerAssignedIssues(signal);
       const projects = await client.projects(signal);
@@ -217,7 +227,6 @@ export function createLinearSyncService(
         blockingRelations.map((entry) => [entry.linearIssueId, entry]),
       );
       validateSnapshot(issues);
-      viewerName = assigned.viewerName;
       activeIssueCount = issues.length;
       const activeIds = new Set(issues.map((issue) => issue.id));
       const missing = deps.mappings
@@ -381,6 +390,8 @@ export function createLinearSyncService(
               changedTasks.set(task.id, task.projectId);
             }
           }
+          const assigneeChanged = mapping !== undefined &&
+            JSON.stringify(mapping.assignee) !== JSON.stringify(issue.assignee);
           deps.mappings.upsertIssueMapping({
             linearIssueId: issue.id,
             taskId: task.id,
@@ -392,7 +403,9 @@ export function createLinearSyncService(
             linearProjectId: issue.project?.id ?? null,
             linearProjectName: issue.project?.name ?? null,
             active: true,
+            assignee: issue.assignee,
           });
+          if (assigneeChanged) changedTasks.set(task.id, task.projectId);
           const desiredLabelIds = issue.labelIds.map((linearLabelId) => {
             const labelMapping = deps.mappings.getLinearLabelMapping(
               linearLabelId,
@@ -472,11 +485,24 @@ export function createLinearSyncService(
               issue.archivedAt !== null ||
               issue.assignee?.id !== assigned.viewerId)
           ) {
-            deps.mappings.setIssueMappingActive(mapping.taskId, false);
+            deps.mappings.upsertIssueMapping({
+              ...mapping,
+              linearStateId: issue.state.id,
+              linearUpdatedAt: issue.updatedAt,
+              linearProjectId: issue.project?.id ?? null,
+              linearProjectName: issue.project?.name ?? null,
+              active: false,
+              assignee: issue.assignee,
+            });
+            if (task) changedTasks.set(task.id, task.projectId);
             deactivatedTasks++;
           }
         }
         deps.mappings.updateSyncState({
+          viewerId: assigned.viewerId,
+          viewerName: assigned.viewerName,
+          viewerDisplayName: assigned.viewerDisplayName,
+          apiKeyFingerprint: runtime.apiKeyFingerprint,
           lastAttemptAt: attemptAt,
           lastSuccessfulSyncAt: attemptAt,
           lastError: null,
@@ -547,7 +573,9 @@ export function createLinearSyncService(
       const state = deps.mappings.getSyncState();
       return {
         syncing,
-        viewerName,
+        viewerId: state.viewerId,
+        viewerName: state.viewerName,
+        viewerDisplayName: state.viewerDisplayName,
         activeIssueCount,
         retryAt: state.retryAt,
         lastSuccessfulSyncAt: state.lastSuccessfulSyncAt,

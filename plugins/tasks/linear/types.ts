@@ -16,6 +16,14 @@ export interface LinearProjectRef {
   name: string;
 }
 
+export interface LinearUser {
+  id: string;
+  name: string;
+  displayName: string;
+  initials: string;
+  avatarUrl: string | null;
+}
+
 export interface LinearProject {
   id: string;
   name: string;
@@ -53,7 +61,7 @@ export interface LinearIssue {
   url: string;
   updatedAt: string;
   archivedAt: string | null;
-  assignee: { id: string } | null;
+  assignee: LinearUser | null;
   project: LinearProjectRef | null;
   labelIds: string[];
   team: LinearTeam;
@@ -63,6 +71,7 @@ export interface LinearIssue {
 export interface LinearAssignedSnapshot {
   viewerId: string;
   viewerName: string;
+  viewerDisplayName: string;
   issues: LinearIssue[];
 }
 
@@ -72,9 +81,11 @@ export interface LinearIssueUpdate {
   priority?: number;
   dueDate?: string | null;
   stateId?: string;
+  assigneeId?: string | null;
 }
 
 export interface LinearClient {
+  viewer(signal?: AbortSignal): Promise<LinearUser>;
   viewerAssignedIssues(signal?: AbortSignal): Promise<LinearAssignedSnapshot>;
   projects(signal?: AbortSignal): Promise<LinearProject[]>;
   activeProjectIssues(

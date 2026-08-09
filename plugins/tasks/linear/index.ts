@@ -1,4 +1,5 @@
 import type { BbPluginApi } from "@bb/plugin-sdk";
+import { createHash } from "node:crypto";
 import type { TasksApiStore } from "../api/index.js";
 import { publishProjectsChanged, publishTasksChanged } from "../api/index.js";
 import { createLinearClient } from "./client.js";
@@ -42,7 +43,7 @@ export function registerLinearIntegration(
       secret: true,
     },
   });
-  let client: LinearClient | null = null;
+  let cached: { key: string; snapshot: LinearClientSnapshot } | null = null;
   let clientGeneration = 0;
 
   const configuredKey = async () =>
@@ -53,14 +54,18 @@ export function registerLinearIntegration(
       throw needsConfiguration(
         "Configure the Linear API key and reload the plugin.",
       );
-    return {
+    if (cached?.key === key) return cached.snapshot;
+    const snapshot = {
       generation: clientGeneration,
-      client: (client ??= createLinearClient({ apiKey: key })),
+      apiKeyFingerprint: createHash("sha256").update(key).digest("hex"),
+      client: createLinearClient({ apiKey: key }),
     };
+    cached = { key, snapshot };
+    return snapshot;
   };
   const service = createLinearSyncService({
     // Resolve once at the start of a flight so key rotation cannot mix clients.
-    client: async () => (await getClientSnapshot()).client,
+    client: getClientSnapshot,
     mappings,
     store,
     publishProjectChanged: (id) => publishProjectsChanged(bb, id),
@@ -73,7 +78,7 @@ export function registerLinearIntegration(
     mappings,
   });
   settings.onChange(() => {
-    client = null;
+    cached = null;
     clientGeneration += 1;
     mutations.clearWorkflowStateCache();
   });

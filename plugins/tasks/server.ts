@@ -33,13 +33,23 @@ export default async function plugin(bb: BbPluginApi) {
     database,
     (taskId) => mappings?.getIssueMappingByTask(taskId) !== undefined,
     (taskIds) => {
-      const result = new Map<string, { identifier: string; url: string }>();
+      const result = new Map<
+        string,
+        {
+          identifier: string;
+          url: string;
+          active: boolean;
+          assignee: import("./linear/store").LinearIssueMapping["assignee"];
+        }
+      >();
       for (const [taskId, mapping] of mappings?.getIssueMappingsByTasks(
         taskIds,
       ) ?? [])
         result.set(taskId, {
           identifier: mapping.identifier,
           url: mapping.url,
+          active: mapping.active,
+          assignee: mapping.assignee,
         });
       return result;
     },

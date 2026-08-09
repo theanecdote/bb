@@ -16,7 +16,13 @@ const issue = {
   url: "https://linear.app/acme/issue/ENG-1",
   updatedAt: "2026-08-08T00:00:00.000Z",
   archivedAt: null,
-  assignee: { id: "viewer-1" },
+  assignee: {
+    id: "viewer-1",
+    name: "Viewer",
+    displayName: "Viewer",
+    initials: "V",
+    avatarUrl: null,
+  },
   project: { id: "project-1", name: "Core platform" },
   labelIds: [],
   team: { id: "team-1", key: "ENG", name: "Engineering" },
@@ -41,6 +47,7 @@ function assignedPage(
       viewer: {
         id: "viewer-1",
         name: "Viewer",
+        displayName: "Viewer",
         assignedIssues: { nodes, pageInfo: { hasNextPage, endCursor } },
       },
     },

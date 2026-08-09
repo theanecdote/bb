@@ -358,6 +358,65 @@ const MIGRATIONS = [
       UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
     END;
   `,
+  `
+    ALTER TABLE linear_issue_tasks ADD COLUMN assignee_id TEXT;
+    ALTER TABLE linear_issue_tasks ADD COLUMN assignee_name TEXT;
+    ALTER TABLE linear_issue_tasks ADD COLUMN assignee_display_name TEXT;
+    ALTER TABLE linear_issue_tasks ADD COLUMN assignee_initials TEXT;
+    ALTER TABLE linear_issue_tasks ADD COLUMN assignee_avatar_url TEXT;
+
+    ALTER TABLE linear_sync_state ADD COLUMN viewer_id TEXT;
+    ALTER TABLE linear_sync_state ADD COLUMN viewer_name TEXT;
+    ALTER TABLE linear_sync_state ADD COLUMN viewer_display_name TEXT;
+    ALTER TABLE linear_sync_state ADD COLUMN api_key_fingerprint TEXT;
+
+    CREATE TABLE task_execution_targets (
+      task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      bb_project_id TEXT NOT NULL CHECK (bb_project_id GLOB 'proj_*'),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE delegation_invocations (
+      invocation_id TEXT PRIMARY KEY,
+      preset_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      outcomes_json TEXT NOT NULL
+    );
+    CREATE INDEX idx_delegation_invocations_created
+      ON delegation_invocations(created_at);
+
+    DROP TRIGGER task_list_revision_linear_issue_update;
+    CREATE TRIGGER task_list_revision_linear_issue_update
+    AFTER UPDATE OF linear_project_id, active, assignee_id, assignee_name,
+      assignee_display_name, assignee_initials, assignee_avatar_url
+    ON linear_issue_tasks
+    WHEN OLD.linear_project_id IS NOT NEW.linear_project_id
+      OR OLD.active IS NOT NEW.active
+      OR OLD.assignee_id IS NOT NEW.assignee_id
+      OR OLD.assignee_name IS NOT NEW.assignee_name
+      OR OLD.assignee_display_name IS NOT NEW.assignee_display_name
+      OR OLD.assignee_initials IS NOT NEW.assignee_initials
+      OR OLD.assignee_avatar_url IS NOT NEW.assignee_avatar_url BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+  `,
+  `
+    ALTER TABLE delegation_invocations ADD COLUMN request_fingerprint TEXT NOT NULL DEFAULT '';
+
+    CREATE TRIGGER task_list_revision_execution_targets_insert
+    AFTER INSERT ON task_execution_targets BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_execution_targets_update
+    AFTER UPDATE ON task_execution_targets BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_execution_targets_delete
+    AFTER DELETE ON task_execution_targets BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+  `,
 ] as const;
 
 export function initializeTasksSchema(db: PluginDatabase): void {

@@ -96,7 +96,12 @@ vault to remove that folder. Use `--workspace-host <id>` when a standalone
 CLI's working directory is on a non-primary host. Direct `write`, `mkdir`,
 `move`, and `remove` remain only as deprecated compatibility commands.
 
-The Tasks plugin is an opt-in official plugin bundled with the app:
+The Tasks plugin is an opt-in official plugin bundled with the app. `bb tasks
+assign <key...> [--bb-project <proj_...>] [--start --preset <name>]` assigns up
+to 25 tasks. Task-level BB project targets override the tracker-project link.
+Explicit assignment/dispatch of a mapped Linear issue reassigns its human owner
+to the authenticated viewer; BB agents are not Linear assignees. Results are
+per-task and can be partial.
 `bb plugin install tasks`. It adds a task tracker, agent delegation,
 and the `bb tasks` command. Common agent operations are:
 

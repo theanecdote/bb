@@ -235,6 +235,7 @@ describe("bb tasks CLI", () => {
                   viewer: {
                     id: "viewer-1",
                     name: "Ada",
+                    displayName: "Ada",
                     assignedIssues: connection,
                   },
                 }

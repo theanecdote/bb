@@ -80,6 +80,7 @@ target another enrolled machine.
 | `bb tasks attachment add\|get\|list\|remove`   | Add, fetch, list, or remove attachments. Referenced attachments require `remove --remove-references`.                               |
 | `bb tasks preset list\|create\|update\|delete` | Manage reusable agent execution presets.                                                                                            |
 | `bb tasks delegate <key>`                      | Start and attach a new agent thread using a preset.                                                                                 |
+| `bb tasks assign <key...>`                     | Assign up to 25 tasks to a BB project; `--start --preset NAME` starts one worker per task.                                          |
 | `bb tasks attach <key-or-id>`                  | Attach the current bb thread to a task when it was not delegated from Tasks.                                                        |
 | `bb tasks threads <key>`                       | List the bb threads attached to a task.                                                                                             |
 | `bb tasks label create\|list\|delete`          | Manage project-scoped labels.                                                                                                       |
@@ -98,7 +99,8 @@ than traversing an inconsistent snapshot.
 
 ## Agents, delegation, and presets
 
-Linking a Tasks project to a bb project enables delegation. Open a task, choose
+Delegation resolves a task-level BB project first and the tracker-project link
+as fallback. Open a task, choose
 **Delegate**, select a preset, and optionally add instructions. A preset
 defines the provider, model, reasoning level, permission mode, and reusable
 instructions. Presets are user-defined, so create the worker profiles your team
@@ -110,6 +112,11 @@ The worker receives the task description, subtasks, attachments, recent
 comments, preset instructions, and a report-back contract. Its installed Tasks
 skill tells it to inspect the task, leave substantive milestone comments,
 attach artifacts, and move completed work to `in_review`.
+
+Assigning or dispatching a mapped Linear task first reassigns its authoritative
+human owner to the authenticated Linear viewer. BB presets and providers are
+worker configuration, never Linear assignees. Bulk assignment reports a typed
+result per task and may partially succeed.
 
 If work begins outside the Delegate action, the agent can associate its current
 thread with `bb tasks attach KEY`.

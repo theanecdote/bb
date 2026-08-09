@@ -68,6 +68,7 @@ export interface LinearMutationBridge {
   assertAttachmentAllowed(taskId: string): void;
   isMappedTask(taskId: string): boolean;
   isMappedProject(projectId: string): boolean;
+  claimTask(taskId: string): Promise<{ claimed: boolean; viewerId: string }>;
   recordSyncDiagnostic(
     code: "LINEAR_MAPPING_ERROR" | "LINEAR_RATE_LIMITED" | "LINEAR_API_ERROR",
     message: string,
@@ -78,6 +79,7 @@ export interface LinearMutationBridge {
 export interface LinearClientSnapshot {
   generation: number;
   client: LinearClient;
+  apiKeyFingerprint: string;
 }
 
 const priorityToLinear = {
@@ -114,7 +116,7 @@ export function createLinearMutationBridge(deps: {
   const snapshot = async (): Promise<LinearClientSnapshot> =>
     typeof deps.client === "function"
       ? deps.client()
-      : { generation: 0, client: deps.client };
+      : { generation: 0, client: deps.client, apiKeyFingerprint: "static" };
 
   const statesForTeam = async (
     runtime: LinearClientSnapshot,
@@ -169,6 +171,48 @@ export function createLinearMutationBridge(deps: {
     clearWorkflowStateCache() {
       stateCache.clear();
       stateFlights.clear();
+    },
+    async claimTask(taskId) {
+      const mapping = deps.mappings.getIssueMappingByTask(taskId);
+      if (!mapping) return { claimed: false, viewerId: "" };
+      if (!mapping.active) throw inactiveMappingError();
+      const runtime = await snapshot();
+      const persisted = deps.mappings.getSyncState();
+      let viewer: { id: string };
+      try {
+        viewer = persisted.apiKeyFingerprint === runtime.apiKeyFingerprint && persisted.viewerId
+          ? { id: persisted.viewerId }
+          : await runtime.client.viewer();
+      } catch (error) {
+        if (error instanceof LinearApiError && error.code === "LINEAR_RATE_LIMITED")
+          throw new LinearMutationError("linear_rate_limited", error.message, error.retryAt?.toISOString());
+        throw new LinearMutationError();
+      }
+      if (mapping.assignee?.id === viewer.id)
+        return { claimed: false, viewerId: viewer.id };
+      try {
+        const issue = await runtime.client.updateIssue(mapping.linearIssueId, {
+          assigneeId: viewer.id,
+        });
+        deps.mappings.upsertIssueMapping({
+          ...mapping,
+          assignee: issue.assignee,
+          linearStateId: issue.state.id,
+          linearUpdatedAt: issue.updatedAt,
+        });
+        return { claimed: true, viewerId: viewer.id };
+      } catch (error) {
+        if (
+          error instanceof LinearApiError &&
+          error.code === "LINEAR_RATE_LIMITED"
+        )
+          throw new LinearMutationError(
+            "linear_rate_limited",
+            error.message,
+            error.retryAt?.toISOString(),
+          );
+        throw new LinearMutationError();
+      }
     },
     async prepareTaskMutation(current, patch, origin) {
       const mapping = deps.mappings.getIssueMappingByTask(current.id);

@@ -260,6 +260,10 @@ describe("LinearMutationBridge", () => {
     );
 
     expect(h.mappings.getSyncState()).toEqual({
+      viewerId: null,
+      viewerName: null,
+      viewerDisplayName: null,
+      apiKeyFingerprint: null,
       lastSuccessfulSyncAt: "2026-08-08T00:00:00.000Z",
       lastAttemptAt: "2026-08-08T00:05:00.000Z",
       lastError: "A mapped write was rate limited.",

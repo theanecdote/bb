@@ -73,6 +73,7 @@ Commands:
   label create|list|delete
   attachment add|get|list|remove
   preset list|show|create|update|delete
+  assign                         Assign up to 25 tasks, optionally starting agents
   dispatch                       Dispatch a task to a new agent thread
   attach                         Attach an agent thread to a task
   threads                        List threads attached to a task
@@ -124,6 +125,8 @@ const PRESET_HELP = `Usage:
   bb tasks preset delete <name-or-id> [--json]`;
 const DISPATCH_HELP =
   "Usage: bb tasks dispatch <key> --preset <name> [--instructions <extra>] [--json]";
+const ASSIGN_HELP =
+  "Usage: bb tasks assign <key...> [--bb-project <proj_...>] [--preset <name>] [--instructions <text>] [--start] [--json]";
 const ATTACH_HELP =
   "Usage: bb tasks attach <key> [--thread <thread-id>] [--json]";
 const THREADS_HELP = "Usage: bb tasks threads <key> [--json]";
@@ -1811,6 +1814,40 @@ async function runDispatch(
     : result.threadId;
 }
 
+async function runAssign(
+  bb: BbPluginApi,
+  store: TasksApiStore,
+  domain: TasksDomain,
+  argv: string[],
+  mutations: LinearMutationBridge,
+): Promise<string> {
+  const args = parseArgs(argv);
+  if (args.flags.has("help")) return ASSIGN_HELP;
+  assertAllowed(args, ["bb-project", "preset", "instructions"], ["start"]);
+  if (args.positionals.length < 1 || args.positionals.length > 25)
+    throw new CliError(`Usage: ${ASSIGN_HELP}`);
+  if (new Set(args.positionals.map((key) => key.toUpperCase())).size !== args.positionals.length)
+    throw new CliError("task keys must be unique");
+  const start = args.flags.has("start");
+  const presetName = option(args, "preset");
+  if (start && !presetName) throw new CliError("--start requires --preset");
+  const tasks = await Promise.all(args.positionals.map((address) => resolveTask(domain, address)));
+  const preset = presetName ? resolvePreset(await listPresets(domain), presetName) : undefined;
+  const input = delegationRpcContract.delegateMany.input.parse({
+    invocationId: `cli-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    taskIds: tasks.map((task) => task.id), start,
+    ...(preset ? { presetId: preset.id } : {}),
+    ...(option(args, "bb-project") ? { bbProjectId: option(args, "bb-project") } : {}),
+    ...(option(args, "instructions") ? { extraInstructions: option(args, "instructions") } : {}),
+  });
+  const response = delegationRpcContract.delegateMany.output.parse(
+    await delegationHandlers(bb, store, mutations).delegateMany(input),
+  );
+  const keyed = response.results.map((result, index) => ({ key: tasks[index]!.key, ...result }));
+  if (args.flags.has("json")) return json({ results: keyed });
+  return table(["TASK", "RESULT", "THREAD"], keyed.map((result) => [result.key, result.ok ? (result.claimed ? "assigned" : "already assigned") : result.error.code, result.ok ? result.threadId ?? "-" : "-"]), "No tasks.");
+}
+
 async function runAttach(
   bb: BbPluginApi,
   store: TasksApiStore,
@@ -1971,6 +2008,11 @@ export function registerTasksCli(
         usage: PRESET_HELP,
       },
       {
+        name: "assign",
+        summary: "Assign up to 25 tasks and optionally start agents",
+        usage: ASSIGN_HELP,
+      },
+      {
         name: "dispatch",
         summary: "Dispatch a task to a new agent thread",
         usage: DISPATCH_HELP,
@@ -2108,6 +2150,9 @@ export function registerTasksCli(
           // Hidden alias kept for compatibility; help advertises "dispatch".
           case "delegate":
             stdout = await runDispatch(bb, store, domain, rest, mutations);
+            break;
+          case "assign":
+            stdout = await runAssign(bb, store, domain, rest, mutations);
             break;
           case "attach":
             stdout = await runAttach(bb, store, domain, ctx, rest);

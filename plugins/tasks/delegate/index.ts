@@ -44,7 +44,10 @@ const presetExecutionSchema = z
   })
   .strict();
 
-export type DelegationErrorCode = "project_not_linked" | "spawn_target_invalid";
+export type DelegationErrorCode =
+  | "project_not_linked"
+  | "spawn_target_invalid"
+  | "inactive_mapping";
 
 export class DelegationError extends Error {
   constructor(
@@ -64,6 +67,23 @@ export interface SeedPromptInput {
   recentComments: readonly Comment[];
   presetInstructions: string;
   extraInstructions?: string;
+  executionTarget?: { bbProjectId: string; source: "task" | "tracker_project" };
+}
+
+type DelegateManyResult = z.infer<
+  typeof delegationRpcContract.delegateMany.output
+>["results"][number];
+
+interface PreparedDelegation {
+  task: Task;
+  project: Project;
+  preset: Preset | null;
+  bbProjectId: string;
+  targetSource: "task" | "tracker_project";
+  environment: SpawnEnvironment | null;
+  execution: z.infer<typeof presetExecutionSchema> | null;
+  prompt: string | null;
+  title: string;
 }
 
 function markdownSection(title: string, body: string): string {
@@ -109,7 +129,7 @@ export function buildSeedPrompt(input: SeedPromptInput): string {
     ),
     markdownSection(
       "Project context",
-      `- Name: ${input.project.name}\n- Linked bb project: ${input.project.linkedBbProjectId ?? "Not linked"}`,
+      `- Name: ${input.project.name}\n- BB execution project: ${input.executionTarget?.bbProjectId ?? input.project.linkedBbProjectId ?? "Not linked"}\n- Target source: ${input.executionTarget?.source ?? "tracker_project"}`,
     ),
     markdownSection("Sub-tasks", formatSubtasks(input.subtasks)),
     markdownSection("Attachments", formatAttachments(input.attachments)),
@@ -320,119 +340,209 @@ export function handlers(
   store: TasksApiStore,
   mutations?: LinearMutationBridge,
 ): PluginRpcHandlers<typeof delegationRpcContract> {
+  const invocationFlights = new Map<
+    string,
+    { fingerprint: string; promise: Promise<{ results: DelegateManyResult[] }> }
+  >();
+  const preflight = async (input: {
+    taskId: string;
+    presetId?: string;
+    bbProjectId?: string;
+    start: boolean;
+    extraInstructions?: string;
+    availableProjectIds: ReadonlySet<string>;
+  }): Promise<PreparedDelegation> => {
+    const task = requireTask(store.tasks, input.taskId);
+    const project = requireProject(store.tasks, task.projectId);
+    const source = store.linearSources([task.id]).get(task.id);
+    if (source && !source.active)
+      throw new DelegationError("inactive_mapping", "This task has an inactive historical Linear mapping");
+    const ownTarget = input.bbProjectId ?? store.executionTargets([task.id]).get(task.id);
+    const bbProjectId = ownTarget ?? requireLinkedBbProject(project);
+    if (!input.availableProjectIds.has(bbProjectId))
+      throw new DelegationError("spawn_target_invalid", `BB project is unavailable: ${bbProjectId}`);
+    if (!input.start)
+      return { task, project, preset: null, bbProjectId, targetSource: ownTarget ? "task" : "tracker_project", environment: null, execution: null, prompt: null, title: delegatedThreadTitle(task) };
+    if (!input.presetId) throw new Error("Preset not found: a preset is required when starting");
+    const preset = requirePreset(store.tasks, input.presetId);
+    const execution = presetExecutionSchema.parse({ providerId: preset.providerId, model: preset.modelId, reasoningLevel: preset.reasoningLevel, permissionMode: preset.permissionMode });
+    const environment = await presetSpawnEnvironment(bb, preset);
+    const comments = store.tasks.listComments(task.id);
+    return {
+      task, project, preset, bbProjectId,
+      targetSource: ownTarget ? "task" : "tracker_project",
+      environment, execution, title: delegatedThreadTitle(task),
+      prompt: buildSeedPrompt({ task, project, subtasks: store.tasks.listSubtasks(task.id), attachments: collectAttachments(store.tasks, task.id, comments), recentComments: comments.slice(-5), presetInstructions: preset.instructions, extraInstructions: input.extraInstructions, executionTarget: { bbProjectId, source: ownTarget ? "task" : "tracker_project" } }),
+    };
+  };
+
+  const delegatePrepared = async (prepared: PreparedDelegation, requestedTarget?: string) => {
+    const claim = await mutations?.claimTask(prepared.task.id);
+    if (claim?.claimed)
+      publishTasksChanged(bb, prepared.task.id, prepared.task.projectId);
+    if (requestedTarget) {
+      store.setExecutionTarget(prepared.task.id, requestedTarget);
+      publishTasksChanged(bb, prepared.task.id, prepared.task.projectId);
+    }
+    if (!prepared.preset || !prepared.environment || !prepared.execution || !prepared.prompt)
+      return { threadId: undefined, claimed: claim?.claimed ?? false };
+    const thread = await bb.sdk.threads.spawn({ projectId: prepared.bbProjectId, environment: prepared.environment, providerId: prepared.execution.providerId, model: prepared.execution.model, reasoningLevel: prepared.execution.reasoningLevel, permissionMode: prepared.execution.permissionMode, title: prepared.title, prompt: prepared.prompt }).catch((error: unknown) => mapSpawnTargetError(error, prepared.preset!));
+    const taskThread = store.transaction(() => {
+      const attached = store.tasks.upsertTaskThread({ taskId: prepared.task.id, threadId: thread.id, presetName: prepared.preset!.name, title: prepared.title, liveStatus: "starting" });
+      createSystemComment(store.tasks, { taskId: prepared.task.id, presetName: prepared.preset!.name, threadId: thread.id, body: `Dispatched to ${prepared.preset!.name}` });
+      return attached;
+    });
+    if (prepared.task.status === "backlog" || prepared.task.status === "todo") {
+      try {
+        const mutation = await mutations?.prepareTaskMutation(prepared.task, { status: "in_progress" }, "delegation");
+        store.transaction(() => {
+          mutation?.commit(store.tasks) ?? store.tasks.updateTask(prepared.task.id, { status: "in_progress" });
+          createSystemComment(store.tasks, { taskId: prepared.task.id, presetName: prepared.preset!.name, threadId: thread.id, body: `Status changed to In Progress · dispatched to ${prepared.preset!.name}` });
+        });
+      } catch (error) {
+        if (!(error instanceof LinearMutationError)) throw error;
+        mutations?.recordSyncDiagnostic(error.code === "linear_rate_limited" ? "LINEAR_RATE_LIMITED" : "LINEAR_MAPPING_ERROR", "A delegated thread was attached, but its mapped Linear status could not be updated. Reconcile the mapping and retry synchronization.", error.retryAt);
+        createSystemComment(store.tasks, { taskId: prepared.task.id, presetName: prepared.preset!.name, threadId: thread.id, body: "The thread was dispatched, but Linear rejected the status change. The task status was not changed." });
+      }
+    }
+    try {
+      const current = await bb.sdk.threads.get({ threadId: thread.id });
+      const status = taskThreadLiveStatus(current);
+      if (status !== taskThread.liveStatus) store.tasks.updateTaskThreadStatus(taskThread.id, status);
+    } catch (error) {
+      bb.log.warn(`Could not read delegated thread ${thread.id} after attach: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    publishThreadsChanged(bb, prepared.task.id); publishTasksChanged(bb, prepared.task.id, prepared.task.projectId); publishCommentsChanged(bb, prepared.task.id);
+    return { threadId: thread.id, claimed: claim?.claimed ?? false };
+  };
   return {
     async delegate(input) {
       const task = requireTask(store.tasks, input.taskId);
       const project = requireProject(store.tasks, task.projectId);
-      const linkedBbProjectId = requireLinkedBbProject(project);
-      const preset = requirePreset(store.tasks, input.presetId);
-      const comments = store.tasks.listComments(task.id);
-      const recentComments = comments.slice(-5);
-      const title = delegatedThreadTitle(task);
-      const execution = presetExecutionSchema.parse({
-        providerId: preset.providerId,
-        model: preset.modelId,
-        reasoningLevel: preset.reasoningLevel,
-        permissionMode: preset.permissionMode,
+      if (!store.executionTargets([task.id]).has(task.id)) requireLinkedBbProject(project);
+      const projects = await bb.sdk.projects.list({ includePersonal: true });
+      const prepared = await preflight({ taskId: input.taskId, presetId: input.presetId, start: true, extraInstructions: input.extraInstructions, availableProjectIds: new Set(projects.map((project) => project.id)) });
+      const result = await delegatePrepared(prepared);
+      if (!result.threadId) throw new Error("Delegation did not spawn a thread");
+      return { threadId: result.threadId };
+    },
+
+    async delegateMany(input) {
+      const fingerprint = JSON.stringify({
+        taskIds: input.taskIds,
+        presetId: input.presetId ?? null,
+        bbProjectId: input.bbProjectId ?? null,
+        start: input.start,
+        extraInstructions: input.extraInstructions ?? null,
       });
-      const prompt = buildSeedPrompt({
-        task,
-        project,
-        subtasks: store.tasks.listSubtasks(task.id),
-        attachments: collectAttachments(store.tasks, task.id, comments),
-        recentComments,
-        presetInstructions: preset.instructions,
-        extraInstructions: input.extraInstructions,
-      });
-
-      const environment = await presetSpawnEnvironment(bb, preset);
-      const thread = await bb.sdk.threads
-        .spawn({
-          projectId: linkedBbProjectId,
-          environment,
-          providerId: execution.providerId,
-          model: execution.model,
-          reasoningLevel: execution.reasoningLevel,
-          permissionMode: execution.permissionMode,
-          title,
-          prompt,
-        })
-        .catch((error: unknown) => mapSpawnTargetError(error, preset));
-
-      const taskThread = store.transaction(() => {
-        const attached = store.tasks.upsertTaskThread({
-          taskId: task.id,
-          threadId: thread.id,
-          presetName: preset.name,
-          title,
-          liveStatus: "starting",
-        });
-
-        createSystemComment(store.tasks, {
-          taskId: task.id,
-          presetName: preset.name,
-          threadId: thread.id,
-          body: `Dispatched to ${preset.name}`,
-        });
-        return attached;
-      });
-
-      if (task.status === "backlog" || task.status === "todo") {
+      const active = invocationFlights.get(input.invocationId);
+      if (active) {
+        if (active.fingerprint !== fingerprint)
+          throw new Error("invocationId was already used with a different request");
+        return active.promise;
+      }
+      const flight = (async () => {
+      store.pruneDelegationInvocations();
+      const replay = store.getDelegationInvocation(input.invocationId);
+      if (replay) {
+        if (replay.requestFingerprint !== fingerprint)
+          throw new Error("invocationId was already used with a different request");
+        return delegationRpcContract.delegateMany.output.parse(JSON.parse(replay.outcomesJson));
+      }
+      const results: DelegateManyResult[] = [];
+      if (input.start && !input.presetId) throw new Error("presetId is required when start is true");
+      const projects = await bb.sdk.projects.list({ includePersonal: true });
+      const availableProjectIds = new Set(projects.map((project) => project.id));
+      const prepared = new Map<string, PreparedDelegation>();
+      // Complete local preflight is deliberately finished for the entire batch
+      // before the first ownership mutation is allowed to run.
+      for (const taskId of input.taskIds) {
         try {
-          const prepared = await mutations?.prepareTaskMutation(
-            task,
-            { status: "in_progress" },
-            "delegation",
-          );
-          store.transaction(() => {
-            prepared?.commit(store.tasks) ??
-              store.tasks.updateTask(task.id, { status: "in_progress" });
-            createSystemComment(store.tasks, {
-              taskId: task.id,
-              presetName: preset.name,
-              threadId: thread.id,
-              body: `Status changed to In Progress · dispatched to ${preset.name}`,
-            });
-          });
+          prepared.set(taskId, await preflight({ taskId, presetId: input.presetId, bbProjectId: input.bbProjectId, start: input.start, extraInstructions: input.extraInstructions, availableProjectIds }));
         } catch (error) {
-          if (!(error instanceof LinearMutationError)) throw error;
-          mutations?.recordSyncDiagnostic(
-            error.code === "linear_rate_limited"
-              ? "LINEAR_RATE_LIMITED"
-              : "LINEAR_MAPPING_ERROR",
-            "A delegated thread was attached, but its mapped Linear status could not be updated. Reconcile the mapping and retry synchronization.",
-            error.retryAt,
-          );
-          createSystemComment(store.tasks, {
-            taskId: task.id,
-            presetName: preset.name,
-            threadId: thread.id,
-            body: "The thread was dispatched, but Linear rejected the status change. The task status was not changed.",
-          });
-          bb.log.warn(
-            `Delegated ${task.key}, but Linear rejected its status transition`,
-          );
+          const code = error instanceof DelegationError ? error.code : error instanceof Error && error.message.startsWith("Task not found") ? "task_not_found" : error instanceof Error && error.message.startsWith("Preset not found") ? "preset_not_found" : "spawn_target_invalid";
+          results[input.taskIds.indexOf(taskId)] = { ok: false, taskId, error: { code: code as "task_not_found" | "preset_not_found" | "project_not_linked" | "spawn_target_invalid" | "inactive_mapping", message: error instanceof Error ? error.message : "Preflight failed" } };
         }
       }
-
+      let cursor = 0;
+      let rateLimited: { retryAt?: string } | undefined;
+      const worker = async () => {
+        while (true) {
+          const index = cursor++;
+          const taskId = input.taskIds[index];
+          if (!taskId) return;
+          const item = prepared.get(taskId);
+          // A local preflight result is authoritative. Do not overwrite it
+          // when another worker subsequently observes a Linear rate limit.
+          if (!item) continue;
+          if (rateLimited) {
+            results[index] = {
+              ok: false,
+              taskId,
+              error: {
+                code: "rate_limited",
+                message: "Linear is rate limited",
+                ...(rateLimited.retryAt ? { retryAt: rateLimited.retryAt } : {}),
+              },
+            };
+            continue;
+          }
+          try {
+            const value = await delegatePrepared(item, input.bbProjectId);
+            results[index] = {
+              ok: true,
+              taskId,
+              ...(value.threadId ? { threadId: value.threadId } : {}),
+              claimed: value.claimed,
+            };
+          } catch (error) {
+            const retryAt =
+              error instanceof LinearMutationError &&
+              error.code === "linear_rate_limited"
+                ? error.retryAt
+                : undefined;
+            const observedRateLimit = error instanceof LinearMutationError && error.code === "linear_rate_limited";
+            if (observedRateLimit) rateLimited = { ...(retryAt ? { retryAt } : {}) };
+            const code = observedRateLimit
+              ? "rate_limited"
+              : error instanceof DelegationError
+                ? error.code
+                : error instanceof LinearMutationError
+                  ? error.message.includes("historical")
+                    ? "inactive_mapping"
+                    : "linear_write_failed"
+                  : error instanceof Error &&
+                      error.message.startsWith("Task not found")
+                    ? "task_not_found"
+                    : error instanceof Error &&
+                        error.message.startsWith("Preset not found")
+                      ? "preset_not_found"
+                      : "spawn_failed";
+            results[index] = {
+              ok: false,
+              taskId,
+              error: {
+                code,
+                message:
+                  error instanceof Error ? error.message : "Delegation failed",
+                ...(retryAt ? { retryAt } : {}),
+              },
+            };
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      const output = { results };
+      store.saveDelegationInvocation(input.invocationId, fingerprint, JSON.stringify(output));
+      return output;
+      })();
+      invocationFlights.set(input.invocationId, { fingerprint, promise: flight });
       try {
-        const currentThread = await bb.sdk.threads.get({ threadId: thread.id });
-        const currentLiveStatus = taskThreadLiveStatus(currentThread);
-        if (currentLiveStatus !== taskThread.liveStatus) {
-          store.tasks.updateTaskThreadStatus(taskThread.id, currentLiveStatus);
-        }
-      } catch (error) {
-        bb.log.warn(
-          `Could not read delegated thread ${thread.id} after attach: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
+        return await flight;
+      } finally {
+        if (invocationFlights.get(input.invocationId)?.promise === flight)
+          invocationFlights.delete(input.invocationId);
       }
-
-      publishThreadsChanged(bb, task.id);
-      publishTasksChanged(bb, task.id, task.projectId);
-      publishCommentsChanged(bb, task.id);
-      return { threadId: thread.id };
     },
 
     async taskThreadsAttach(input) {
@@ -464,5 +574,6 @@ export function registerDelegation(
   store: TasksApiStore,
   mutations?: LinearMutationBridge,
 ): void {
+  store.pruneDelegationInvocations();
   bb.rpc.register(delegationRpcContract, handlers(bb, store, mutations));
 }

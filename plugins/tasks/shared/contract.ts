@@ -149,8 +149,29 @@ export const taskSchema = z
     updatedAt: z.string(),
     labelIds: z.array(idSchema),
     linearMapped: z.boolean(),
+    executionTarget: z
+      .object({
+        bbProjectId: z.string().startsWith("proj_"),
+        source: z.enum(["task", "tracker_project"]),
+      })
+      .strict()
+      .nullable(),
     linearSource: z
-      .object({ identifier: z.string(), url: z.string().url() })
+      .object({
+        identifier: z.string(),
+        url: z.string().url(),
+        active: z.boolean(),
+        assignee: z
+          .object({
+            id: z.string(),
+            name: z.string(),
+            displayName: z.string(),
+            initials: z.string(),
+            avatarUrl: z.string().url().nullable(),
+          })
+          .strict()
+          .nullable(),
+      })
       .strict()
       .nullable(),
   })
@@ -471,7 +492,9 @@ export const tasksRpcContract = defineRpcContract({
       .object({
         configured: z.boolean(),
         syncing: z.boolean(),
+        viewerId: z.string().nullable(),
         viewerName: z.string().nullable(),
+        viewerDisplayName: z.string().nullable(),
         activeIssueCount: z.number().int().nonnegative(),
         lastSuccessfulSyncAt: z.string().nullable(),
         lastAttemptAt: z.string().nullable(),

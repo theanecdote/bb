@@ -394,12 +394,19 @@ For review or fix pipelines, get the environment ID from
 
 ## Tasks
 
+Use `bb tasks assign <key...> [--bb-project <proj_...>] [--start --preset
+<name>]` for up to 25 tasks. A task-level BB project target overrides the
+tracker-project fallback. Explicit assignment or dispatch of mapped Linear
+issues claims their human ownership for the authenticated Linear viewer; BB
+agents/presets are not Linear assignees. Treat returned task results
+independently because operations can partially succeed.
+
 - Tasks is an opt-in official plugin bundled with the app. Install it with
   `bb plugin install tasks` before using `bb tasks ...`.
 - Start tracked work with `bb tasks show <key-or-id> --json`. Fetch relevant
   files with `bb tasks attachment get <attachment-id> --out <path>`.
 - Inspect or trigger Linear synchronization with `bb tasks linear status
-  [--json]` and `bb tasks linear sync [--json]`. Neither command accepts or
+[--json]` and `bb tasks linear sync [--json]`. Neither command accepts or
   prints a credential; configure the secret `linearApiKey` plugin setting.
 - Linear-backed projects are import-only and require a BB project link before
   delegation. Linear owns keys/numbers, title, description, priority, due date,
