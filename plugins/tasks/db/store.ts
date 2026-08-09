@@ -204,6 +204,7 @@ function taskQueryFingerprint(
 ): string {
   const normalized = JSON.stringify({
     projectId: filters.projectId ?? null,
+    bbProjectId: filters.bbProjectId ?? null,
     linearProjectId:
       filters.linearProjectId === undefined
         ? { specified: false, value: null }
@@ -849,6 +850,21 @@ export function createTasksStore(db: PluginDatabase) {
     if (filters.projectId !== undefined) {
       clauses.push("t.project_id = @projectId");
       parameters.projectId = filters.projectId;
+    }
+    if (filters.bbProjectId !== undefined) {
+      clauses.push(`COALESCE(
+        (SELECT et.bb_project_id
+         FROM task_execution_targets et
+         WHERE et.task_id = t.id),
+        (SELECT lpet.bb_project_id
+         FROM linear_issue_tasks lit
+         JOIN linear_project_execution_targets lpet
+           ON lpet.linear_project_id = lit.linear_project_id
+         WHERE lit.task_id = t.id AND lit.active = 1
+         LIMIT 1),
+        p.linked_bb_project_id
+      ) = @bbProjectId`);
+      parameters.bbProjectId = filters.bbProjectId;
     }
     if (filters.linearProjectId !== undefined) {
       if (filters.linearProjectId === null) {

@@ -682,6 +682,7 @@ export const tasksRpcContract = defineRpcContract({
     input: z
       .object({
         projectId: idSchema.optional(),
+        bbProjectId: z.string().startsWith("proj_").optional(),
         linearProjectId: nonBlankStringSchema.nullable().optional(),
         statuses: z.array(taskStatusSchema).optional(),
         priorities: z.array(taskPrioritySchema).optional(),

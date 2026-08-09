@@ -81,7 +81,7 @@ describe("Tasks app slots", () => {
     expect(app.messageDirectives[0]?.id).toBe("task");
     expect(app.threadPanelActions[0]).toMatchObject({
       id: "task",
-      title: "Task",
+      title: "Tasks",
     });
   });
 });
@@ -320,12 +320,50 @@ describe("Task embed panel", () => {
     await slot.findByText("Recovered embedded detail");
   });
 
-  it("shows a hint when opened without a task key", () => {
+  it("lists unfinished tasks targeting the current bb project", async () => {
+    const projectSlot = renderSlot(
+      app.threadPanelActions[0]!,
+      { threadId: "thr_1", params: null },
+      {
+        context: { projectId: "proj_roster", threadId: "thr_1" },
+        rpc: {
+          ...taskDetailRpc(() => ({ task: { ...task, title: "Roster work" } })),
+          listBbProjects: () => ({
+            bbProjects: [{ id: "proj_roster", name: "Roster" }],
+          }),
+          listTasks: (input: Record<string, unknown>) => {
+            expect(input).toMatchObject({
+              bbProjectId: "proj_roster",
+              statuses: ["backlog", "todo", "in_progress", "in_review"],
+              parentTaskId: null,
+              sort: "priority",
+            });
+            return {
+              ok: true,
+              tasks: [{ ...task, title: "Roster work" }],
+              nextCursor: null,
+            };
+          },
+        } as never,
+      },
+    );
+
+    await projectSlot.findByText("Roster");
+    fireEvent.click(
+      await projectSlot.findByRole("button", {
+        name: "Open TSK-4: Roster work",
+      }),
+    );
+    await projectSlot.findByRole("button", { name: "Back to project tasks" });
+    await projectSlot.findByRole("textbox", { name: "Task title" });
+  });
+
+  it("shows a hint when opened outside a bb project without a task key", () => {
     const slot = renderSlot(
       app.threadPanelActions[0]!,
       { threadId: "thr_1", params: null },
       { rpc: {} },
     );
-    slot.getByText("Open a task card from a message to view it here.");
+    slot.getByText("Open Tasks from a BB project to view its linked work.");
   });
 });

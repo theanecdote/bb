@@ -409,6 +409,29 @@ describe("Tasks RPC domain API", () => {
         }),
       ]),
     );
+
+    const linearResult = tasksRpcContract.listTasks.output.parse(
+      await harness.callRpc("listTasks", { bbProjectId: "proj_linear" }),
+    );
+    expect(linearResult).toMatchObject({ ok: true });
+    if (!linearResult.ok) throw new Error(linearResult.error.message);
+    expect(linearResult.tasks.map((task) => task.id)).toEqual([linear.id]);
+
+    const overrideResult = tasksRpcContract.listTasks.output.parse(
+      await harness.callRpc("listTasks", { bbProjectId: "proj_override" }),
+    );
+    expect(overrideResult).toMatchObject({ ok: true });
+    if (!overrideResult.ok) throw new Error(overrideResult.error.message);
+    expect(overrideResult.tasks.map((task) => task.id)).toEqual([
+      overridden.id,
+    ]);
+
+    const fallbackResult = tasksRpcContract.listTasks.output.parse(
+      await harness.callRpc("listTasks", { bbProjectId: "proj_fallback" }),
+    );
+    expect(fallbackResult).toMatchObject({ ok: true });
+    if (!fallbackResult.ok) throw new Error(fallbackResult.error.message);
+    expect(fallbackResult.tasks.map((task) => task.id)).toEqual([fallback.id]);
     await harness.dispose();
   });
 

@@ -33,6 +33,7 @@ function cursorForEmptyArrayFilter(
   }
   const normalized = JSON.stringify({
     projectId,
+    bbProjectId: null,
     linearProjectId: { specified: false, value: null },
     statuses: filter === "statuses" ? [] : null,
     priorities: filter === "priorities" ? [] : null,
