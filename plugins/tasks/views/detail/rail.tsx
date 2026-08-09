@@ -7,10 +7,7 @@ import type {
   TaskStatus,
   TaskThread,
 } from "../../shared/contract.js";
-import {
-  TASK_PRIORITIES,
-  TASK_STATUSES,
-} from "../../shared/contract.js";
+import { TASK_PRIORITIES, TASK_STATUSES } from "../../shared/contract.js";
 import type { Preset } from "../../shared/contract.js";
 import { useTasksQuery, useTasksRpc } from "../../shell/data.js";
 import {
@@ -46,11 +43,7 @@ import {
   CommandItem,
   CommandList,
 } from "@bb/shared-ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@bb/shared-ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@bb/shared-ui/popover";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { LinearAssignee } from "../linear-assignee.js";
@@ -110,10 +103,7 @@ function StatusMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         {TASK_STATUSES.map((status) => (
-          <DropdownMenuItem
-            key={status}
-            onSelect={() => onUpdate({ status })}
-          >
+          <DropdownMenuItem key={status} onSelect={() => onUpdate({ status })}>
             <StatusIcon status={status} />
             {STATUS_LABELS[status]}
             {status === task.status ? (
@@ -350,11 +340,13 @@ function LabelsMenu({
  * soon as the save publishes.
  */
 function DispatchTargetMenu({
+  task,
   project,
   bbProjects,
   onError,
   triggerClassName,
 }: {
+  task: Task;
   project: Project;
   bbProjects: readonly BbProjectOption[];
   onError: (message: string) => void;
@@ -367,10 +359,34 @@ function DispatchTargetMenu({
   );
   const [saving, setSaving] = useState(false);
   const linkedBbProjectId = project.linkedBbProjectId;
+  const effectiveTarget = task.executionTarget;
+  const effectiveTargetName = effectiveTarget
+    ? bbProjects.find(
+        (candidate) => candidate.id === effectiveTarget.bbProjectId,
+      )?.name
+    : undefined;
   const linkedName = bbProjects.find(
     (candidate) => candidate.id === linkedBbProjectId,
   )?.name;
   const resolved = resolveBbProjectLink(state);
+
+  if (effectiveTarget && effectiveTarget.source !== "tracker_project") {
+    const sourceLabel =
+      effectiveTarget.source === "linear_project"
+        ? "Matched Linear project"
+        : "Task override";
+    return (
+      <div
+        className={cn(triggerClassName, "hover:bg-transparent")}
+        title={`${sourceLabel}: ${effectiveTargetName ?? effectiveTarget.bbProjectId}`}
+      >
+        <Icon name="ArrowUpRight" className="size-3.5 shrink-0" />
+        <span className="truncate">
+          {effectiveTargetName ?? effectiveTarget.bbProjectId}
+        </span>
+      </div>
+    );
+  }
 
   const save = async (linkedId: string | null) => {
     if (saving) return;
@@ -485,17 +501,30 @@ export function PropertiesRail({
       <h2 className="mb-1.5 text-xs font-semibold text-muted-foreground">
         Properties
       </h2>
-      <StatusMenu task={task} onUpdate={onUpdate} triggerClassName={RAIL_ROW_CLASS} />
+      <StatusMenu
+        task={task}
+        onUpdate={onUpdate}
+        triggerClassName={RAIL_ROW_CLASS}
+      />
       <PriorityMenu
         task={task}
         onUpdate={onUpdate}
         triggerClassName={RAIL_ROW_CLASS}
       />
-      <DueDateMenu task={task} onUpdate={onUpdate} triggerClassName={RAIL_ROW_CLASS} />
+      <DueDateMenu
+        task={task}
+        onUpdate={onUpdate}
+        triggerClassName={RAIL_ROW_CLASS}
+      />
       {task.linearSource ? (
         <div className="mt-3">
-          <div className="mb-1 text-2xs font-semibold text-muted-foreground">Linear assignee</div>
-          <LinearAssignee assignee={task.linearSource.assignee ?? null} className="text-sm" />
+          <div className="mb-1 text-2xs font-semibold text-muted-foreground">
+            Linear assignee
+          </div>
+          <LinearAssignee
+            assignee={task.linearSource.assignee ?? null}
+            className="text-sm"
+          />
         </div>
       ) : null}
 
@@ -534,6 +563,7 @@ export function PropertiesRail({
       </div>
       {project !== undefined ? (
         <DispatchTargetMenu
+          task={task}
           project={project}
           bbProjects={bbProjects.data ?? []}
           onError={onError}
@@ -604,10 +634,28 @@ export function InlineProperties({
   );
   return (
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
-      <StatusMenu task={task} onUpdate={onUpdate} triggerClassName={CHIP_CLASS} />
-      <PriorityMenu task={task} onUpdate={onUpdate} triggerClassName={CHIP_CLASS} />
-      <DueDateMenu task={task} onUpdate={onUpdate} triggerClassName={CHIP_CLASS} />
-      {task.linearSource ? <LinearAssignee assignee={task.linearSource.assignee ?? null} compact className={CHIP_CLASS} /> : null}
+      <StatusMenu
+        task={task}
+        onUpdate={onUpdate}
+        triggerClassName={CHIP_CLASS}
+      />
+      <PriorityMenu
+        task={task}
+        onUpdate={onUpdate}
+        triggerClassName={CHIP_CLASS}
+      />
+      <DueDateMenu
+        task={task}
+        onUpdate={onUpdate}
+        triggerClassName={CHIP_CLASS}
+      />
+      {task.linearSource ? (
+        <LinearAssignee
+          assignee={task.linearSource.assignee ?? null}
+          compact
+          className={CHIP_CLASS}
+        />
+      ) : null}
       {taskLabels.map((label) => (
         <LabelChip key={label.id} label={label} />
       ))}

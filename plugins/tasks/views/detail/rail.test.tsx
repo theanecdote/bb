@@ -54,6 +54,7 @@ const task = {
   createdAt: "2026-07-15T00:00:00.000Z",
   updatedAt: "2026-07-15T00:00:00.000Z",
   labelIds: [],
+  executionTarget: null,
 };
 
 function detailRpc(
@@ -89,6 +90,35 @@ function detailRpc(
 }
 
 describe("dispatch target rail control", () => {
+  it("shows a matched Linear project's effective bb dispatch target", async () => {
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "task/TSK-5" },
+      {
+        rpc: detailRpc(null, {
+          getTaskByKey: () => ({
+            task: {
+              ...task,
+              executionTarget: {
+                bbProjectId: BB_PROJECT_ID,
+                source: "linear_project",
+              },
+            },
+          }),
+          listBbProjects: () => ({
+            bbProjects: [{ id: BB_PROJECT_ID, name: "Roster" }],
+          }),
+        }),
+      },
+    );
+
+    expect(await slot.findByText("Roster")).toBeTruthy();
+    expect(slot.queryByText("Link a bb project…")).toBeNull();
+    expect(
+      slot.queryByRole("button", { name: "Edit dispatch target" }),
+    ).toBeNull();
+  });
+
   it("links a discovered bb project", async () => {
     const updateCalls: Array<Record<string, unknown>> = [];
     const slot = renderSlot(
