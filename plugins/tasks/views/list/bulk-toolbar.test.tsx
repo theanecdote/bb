@@ -192,6 +192,7 @@ describe("BulkToolbar", () => {
     await waitFor(() => expect(delegateMany).toHaveBeenCalledOnce());
     expect(delegateMany.mock.calls[0]![0]).toMatchObject({
       taskIds: TASK_IDS.slice(0, 2),
+      expectedViewerId: null,
       start: false,
     });
     expect(delegateMany.mock.calls[0]![0]).not.toHaveProperty("presetId");
@@ -219,6 +220,7 @@ describe("BulkToolbar", () => {
     await waitFor(() => expect(delegateMany).toHaveBeenCalledOnce());
     expect(delegateMany.mock.calls[0]![0]).toMatchObject({
       start: true,
+      expectedViewerId: null,
       presetId: PRESET_ID,
       extraInstructions: "Ship it",
       bbProjectId: "proj_frontend",
@@ -226,8 +228,10 @@ describe("BulkToolbar", () => {
   });
 
   it("names the persisted viewer and distinguishes mapped and local counts", async () => {
+    const delegateMany = vi.fn(() => ({ results: [] }));
     const slot = renderList({
       tasks: [task(1, mapped(true)), task(2), task(3, mapped(false))],
+      delegateMany,
     });
     await selectAll(slot);
     fireEvent.click(slot.getByRole("button", { name: "Assign", exact: true }));
@@ -239,6 +243,12 @@ describe("BulkToolbar", () => {
       "1 local tasks are unaffected upstream",
     );
     expect(dialog.textContent).toContain("1 inactive mappings");
+    confirm(slot, "Assign");
+    await waitFor(() => expect(delegateMany).toHaveBeenCalledOnce());
+    expect(delegateMany.mock.calls[0]![0]).toMatchObject({
+      expectedViewerId: "viewer-1",
+      start: false,
+    });
   });
 
   it("shows an error toast summarizing typed partial failures", async () => {
@@ -511,6 +521,37 @@ describe("BulkToolbar", () => {
     fireEvent.click(save);
     expect(slot.queryByRole("dialog")).toBeNull();
     expect(executionTargetsSet).not.toHaveBeenCalled();
+  });
+
+  it("closes assignment confirmation when a Linear refresh fails with stale identity", async () => {
+    let rejectRefresh = false;
+    const delegateMany = vi.fn(() => ({ results: [] }));
+    const slot = renderList({
+      tasks: [task(1, mapped(true))],
+      linearStatus: async () => {
+        if (rejectRefresh) throw new Error("Linear status unavailable");
+        return {
+          configured: true,
+          viewerId: "viewer-1",
+          viewerName: "viewer@example.com",
+          viewerDisplayName: "Persisted Viewer",
+        };
+      },
+      delegateMany,
+    });
+    await selectAll(slot);
+    const assign = slot.getByRole("button", { name: "Assign", exact: true });
+    await waitFor(() => expect(assign.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(assign);
+    expect(slot.getByRole("dialog")).toBeTruthy();
+
+    rejectRefresh = true;
+    await slot.emitRealtime("linear:changed", null);
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    expect(assign.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(assign);
+    expect(slot.queryByRole("dialog")).toBeNull();
+    expect(delegateMany).not.toHaveBeenCalled();
   });
 
   it("reports an unassigned mapped issue separately from other owners", async () => {

@@ -93,11 +93,15 @@ export function BulkToolbar({
   );
   const targetNeedsViewerIdentity = counts.writable > 0;
   const canSetTarget = !targetNeedsViewerIdentity || viewerIdentityReady;
+  const canAssign = !targetNeedsViewerIdentity || viewerIdentityReady;
   const project = projects.data?.find((item) => item.id === projectId);
   const preset = presets.data?.find((item) => item.id === presetId);
   useEffect(() => {
     if (!canSetTarget) setConfirmingTarget(false);
   }, [canSetTarget]);
+  useEffect(() => {
+    if (!canAssign) setConfirming(null);
+  }, [canAssign]);
   useEffect(() => {
     if (!requestedAction) {
       focusedRequestedAction.current = null;
@@ -170,6 +174,7 @@ export function BulkToolbar({
     const payload = {
       taskIds: tasks.map((task) => task.id),
       start: action === "start",
+      expectedViewerId: targetNeedsViewerIdentity ? viewerId! : null,
       ...(action === "start" ? { presetId: preset!.id } : {}),
       ...(projectId ? { bbProjectId: projectId } : {}),
       ...(action === "start" && command.trim()
@@ -304,15 +309,19 @@ export function BulkToolbar({
         </label>
         <Button
           size="sm"
-          disabled={running || tasks.length > 25}
-          onClick={() => setConfirming("assign")}
+          disabled={running || tasks.length > 25 || !canAssign}
+          onClick={() => {
+            if (canAssign) setConfirming("assign");
+          }}
         >
           Assign
         </Button>
         <Button
           size="sm"
-          disabled={running || !preset || tasks.length > 25}
-          onClick={() => setConfirming("start")}
+          disabled={running || !preset || tasks.length > 25 || !canAssign}
+          onClick={() => {
+            if (canAssign) setConfirming("start");
+          }}
         >
           {running ? "Working…" : "Assign & start"}
         </Button>
@@ -336,7 +345,7 @@ export function BulkToolbar({
         title={`${action === "start" ? "Assign and start" : "Assign"} ${tasks.length} tasks?`}
         confirmLabel={action === "start" ? "Assign & start" : "Assign"}
         onConfirm={() => {
-          if (action) void submit(action);
+          if (action && canAssign) void submit(action);
         }}
         description={
           <span className="space-y-2">

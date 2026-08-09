@@ -75,11 +75,17 @@ describe("delegateMany", () => {
   it("enforces batch bounds and duplicate IDs at the contract boundary", () => {
     const input = delegationRpcContract.delegateMany.input;
     expect(() =>
-      input.parse({ invocationId: "i", taskIds: [], start: false }),
+      input.parse({
+        invocationId: "i",
+        taskIds: [],
+        expectedViewerId: null,
+        start: false,
+      }),
     ).toThrow();
     expect(() =>
       input.parse({
         invocationId: "i",
+        expectedViewerId: null,
         taskIds: Array.from({ length: 26 }, (_, i) => `task_${i}`),
         start: false,
       }),
@@ -87,6 +93,7 @@ describe("delegateMany", () => {
     expect(() =>
       input.parse({
         invocationId: "i",
+        expectedViewerId: null,
         taskIds: ["task_1", "task_1"],
         start: false,
       }),
@@ -95,6 +102,7 @@ describe("delegateMany", () => {
     expect(() =>
       input.parse({
         invocationId: "i",
+        expectedViewerId: null,
         taskIds: [taskId],
         start: false,
         presetId: taskId,
@@ -103,13 +111,19 @@ describe("delegateMany", () => {
     expect(() =>
       input.parse({
         invocationId: "i",
+        expectedViewerId: null,
         taskIds: [taskId],
         start: false,
         extraInstructions: "ignored",
       }),
     ).toThrow(/not allowed/);
     expect(() =>
-      input.parse({ invocationId: "i", taskIds: [taskId], start: true }),
+      input.parse({
+        invocationId: "i",
+        taskIds: [taskId],
+        expectedViewerId: null,
+        start: true,
+      }),
     ).toThrow(/required/);
   });
 
@@ -225,6 +239,7 @@ describe("delegateMany", () => {
 
     const result = await h.harness.callRpc("delegateMany", {
       invocationId: "invalid-assign-project",
+      expectedViewerId: null,
       taskIds: h.tasks.map((task) => task.id),
       bbProjectId: "proj_unavailable",
       start: false,
@@ -396,6 +411,7 @@ describe("delegateMany", () => {
     const h = setup();
     const assigned = await h.harness.callRpc("delegateMany", {
       invocationId: "assign-only",
+      expectedViewerId: null,
       taskIds: h.tasks.map((task) => task.id),
       start: false,
     });
@@ -406,6 +422,7 @@ describe("delegateMany", () => {
 
     const started = await h.harness.callRpc("delegateMany", {
       invocationId: "assign-start",
+      expectedViewerId: null,
       taskIds: h.tasks.map((task) => task.id),
       presetId: h.preset.id,
       bbProjectId: "proj_override",
@@ -423,6 +440,35 @@ describe("delegateMany", () => {
     ).toEqual(["proj_override", "proj_override"]);
   });
 
+  it("pins bulk assignment to the confirmed Linear viewer", async () => {
+    const claimTask = vi.fn(async () => {
+      throw new LinearViewerChangedError();
+    });
+    const h = setup(1, undefined, {
+      claimTask,
+    } as unknown as LinearMutationBridge);
+
+    const result = await h.harness.callRpc("delegateMany", {
+      invocationId: "viewer-pinned-assignment",
+      expectedViewerId: "viewer-a",
+      taskIds: [h.tasks[0]!.id],
+      start: false,
+    });
+
+    expect(claimTask).toHaveBeenCalledWith(h.tasks[0]!.id, "viewer-a");
+    expect(result.results).toEqual([
+      {
+        ok: false,
+        taskId: h.tasks[0]!.id,
+        error: {
+          code: "viewer_changed",
+          message:
+            "The authenticated Linear viewer changed; review and confirm again.",
+        },
+      },
+    ]);
+  });
+
   it("preflights unlinked assign-only tasks before any claim", async () => {
     const claimTask = vi.fn();
     const h = setup(2, undefined, {
@@ -432,6 +478,7 @@ describe("delegateMany", () => {
 
     const result = await h.harness.callRpc("delegateMany", {
       invocationId: "assign-only-unlinked",
+      expectedViewerId: null,
       taskIds: h.tasks.map((task) => task.id),
       start: false,
     });
@@ -461,6 +508,7 @@ describe("delegateMany", () => {
     const h = setup(1, spawn);
     const request = {
       invocationId: "stable-id",
+      expectedViewerId: null,
       taskIds: [h.tasks[0]!.id],
       presetId: h.preset.id,
       start: true,
@@ -503,6 +551,7 @@ describe("delegateMany", () => {
     });
     const result = await h.harness.callRpc("delegateMany", {
       invocationId: "bounded",
+      expectedViewerId: null,
       taskIds: h.tasks.map((task) => task.id),
       presetId: h.preset.id,
       start: true,
@@ -525,6 +574,7 @@ describe("delegateMany", () => {
 
     const result = await h.harness.callRpc("delegateMany", {
       invocationId: "rate-limit-no-retry-at",
+      expectedViewerId: null,
       taskIds: h.tasks.map((task) => task.id),
       start: false,
     });
@@ -558,6 +608,7 @@ describe("delegateMany", () => {
 
     const result = await h.harness.callRpc("delegateMany", {
       invocationId: "claim-before-spawn-failure",
+      expectedViewerId: null,
       taskIds: [h.tasks[0]!.id],
       presetId: h.preset.id,
       bbProjectId: "proj_override",
@@ -571,7 +622,7 @@ describe("delegateMany", () => {
         error: { code: "spawn_failed", message: "spawn unavailable" },
       },
     ]);
-    expect(claimTask).toHaveBeenCalledWith(h.tasks[0]!.id);
+    expect(claimTask).toHaveBeenCalledWith(h.tasks[0]!.id, null);
     expect(h.store.executionTargets([h.tasks[0]!.id]).get(h.tasks[0]!.id)).toBe(
       "proj_override",
     );

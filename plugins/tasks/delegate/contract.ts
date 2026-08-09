@@ -15,6 +15,7 @@ const delegateManyBase = {
   invocationId: z.string().min(1).max(100),
   taskIds: taskIdsSchema,
   bbProjectId: z.string().startsWith("proj_").optional(),
+  expectedViewerId: z.string().min(1).nullable(),
 };
 
 export const delegationRpcContract = defineRpcContract({
@@ -81,6 +82,7 @@ export const delegationRpcContract = defineRpcContract({
                       "project_not_linked",
                       "spawn_target_invalid",
                       "inactive_mapping",
+                      "viewer_changed",
                       "linear_write_failed",
                       "rate_limited",
                       "spawn_failed",

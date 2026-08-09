@@ -1877,6 +1877,9 @@ async function runAssign(
   const input = delegationRpcContract.delegateMany.input.parse({
     invocationId: `cli-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     taskIds: tasks.map((task) => task.id),
+    expectedViewerId: tasks.some((task) => task.linearSource?.active)
+      ? mutations.persistedViewerId()
+      : null,
     start,
     ...(preset ? { presetId: preset.id } : {}),
     ...(option(args, "bb-project")

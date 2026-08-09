@@ -421,8 +421,12 @@ export function handlers(
   const delegatePrepared = async (
     prepared: PreparedDelegation,
     requestedTarget?: string,
+    expectedViewerId?: string | null,
   ) => {
-    const claim = await mutations?.claimTask(prepared.task.id);
+    const claim = await mutations?.claimTask(
+      prepared.task.id,
+      expectedViewerId,
+    );
     if (claim?.claimed)
       publishTasksChanged(bb, prepared.task.id, prepared.task.projectId);
     if (requestedTarget) {
@@ -538,6 +542,7 @@ export function handlers(
         taskIds: input.taskIds,
         presetId: input.presetId ?? null,
         bbProjectId: input.bbProjectId ?? null,
+        expectedViewerId: input.expectedViewerId,
         start: input.start,
         extraInstructions: input.extraInstructions ?? null,
       });
@@ -635,7 +640,11 @@ export function handlers(
               continue;
             }
             try {
-              const value = await delegatePrepared(item, input.bbProjectId);
+              const value = await delegatePrepared(
+                item,
+                input.bbProjectId,
+                input.expectedViewerId,
+              );
               results[index] = {
                 ok: true,
                 taskId,
@@ -655,19 +664,21 @@ export function handlers(
                 rateLimited = { ...(retryAt ? { retryAt } : {}) };
               const code = observedRateLimit
                 ? "rate_limited"
-                : error instanceof DelegationError
-                  ? error.code
-                  : error instanceof LinearMutationError
-                    ? error.code === "inactive_mapping"
-                      ? "inactive_mapping"
-                      : "linear_write_failed"
-                    : error instanceof Error &&
-                        error.message.startsWith("Task not found")
-                      ? "task_not_found"
+                : error instanceof LinearViewerChangedError
+                  ? "viewer_changed"
+                  : error instanceof DelegationError
+                    ? error.code
+                    : error instanceof LinearMutationError
+                      ? error.code === "inactive_mapping"
+                        ? "inactive_mapping"
+                        : "linear_write_failed"
                       : error instanceof Error &&
-                          error.message.startsWith("Preset not found")
-                        ? "preset_not_found"
-                        : "spawn_failed";
+                          error.message.startsWith("Task not found")
+                        ? "task_not_found"
+                        : error instanceof Error &&
+                            error.message.startsWith("Preset not found")
+                          ? "preset_not_found"
+                          : "spawn_failed";
               results[index] = {
                 ok: false,
                 taskId,

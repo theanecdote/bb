@@ -34,6 +34,19 @@ afterEach(() => {
 const PROJECT_ID = "01HZZZZZZZZZZZZZZZZZZZZZP1";
 const FOLDER_ID = "01HZZZZZZZZZZZZZZZZZZZZZF1";
 
+const emptyLinearStatus = {
+  configured: false,
+  syncing: false,
+  viewerId: null,
+  viewerName: null,
+  viewerDisplayName: null,
+  activeIssueCount: 0,
+  lastSuccessfulSyncAt: null,
+  lastAttemptAt: null,
+  lastError: null,
+  retryAt: null,
+};
+
 const project = {
   id: PROJECT_ID,
   name: "Tasks Plugin",
@@ -54,16 +67,7 @@ const folder = {
 
 function seededRpc(overrides: Record<string, unknown> = {}) {
   return {
-    linearStatus: () => ({
-      configured: false,
-      syncing: false,
-      viewerName: null,
-      activeIssueCount: 0,
-      lastSuccessfulSyncAt: null,
-      lastAttemptAt: null,
-      lastError: null,
-      retryAt: null,
-    }),
+    linearStatus: () => emptyLinearStatus,
     pluginTransport: () => ({
       pluginId: "tasks",
       attachmentBaseUrl: "/api/v1/plugins/tasks/attachments",
@@ -922,6 +926,7 @@ describe("tasks app shell", () => {
       {
         rpc: seededRpc({
           linearStatus: () => ({
+            ...emptyLinearStatus,
             configured: true,
             viewerId: "viewer-1",
             viewerName: "viewer@example.com",
@@ -1000,6 +1005,7 @@ describe("tasks app shell", () => {
           linearStatus: async () => {
             if (rejectRefresh) throw new Error("Linear status unavailable");
             return {
+              ...emptyLinearStatus,
               configured: true,
               viewerId: "viewer-1",
               viewerName: "viewer@example.com",
