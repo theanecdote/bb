@@ -97,7 +97,7 @@ function renderList() {
 }
 
 describe("responsive list structure", () => {
-  it("pins the task count outside the filter-chip scroller so it cannot wrap or scroll away", async () => {
+  it("keeps selection, sort, and the task count in the compact filter bar", async () => {
     const slot = renderList();
     const count = await slot.findByText("1 task");
     // Non-wrapping, and never a descendant of the horizontal chip scroller —
@@ -105,8 +105,12 @@ describe("responsive list structure", () => {
     // (BB-60) or scrolls it out of view.
     expect(count.className).toContain("whitespace-nowrap");
     expect(count.closest(".overflow-x-auto")).toBeNull();
-    // Sort is pinned beside the count, outside the scroller, while the
-    // filter chips scroll.
+    // Selection and sort are pinned beside the count, outside the scroller,
+    // while the filter chips scroll. Selection must not consume a second row.
+    const select = slot.getByRole("button", { name: "Select all displayed" });
+    expect(select.textContent).toBe("Select");
+    expect(select.closest(".overflow-x-auto")).toBeNull();
+    expect(select.parentElement).toBe(count.parentElement);
     const sortChip = slot.getByRole("button", { name: /Sort/ });
     expect(sortChip.closest(".overflow-x-auto")).toBeNull();
     const statusChip = slot.getByRole("button", {

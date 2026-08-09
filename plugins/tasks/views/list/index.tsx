@@ -452,23 +452,22 @@ export function ListView({
         onSortChange={setSort}
         labelOptions={labelOptions}
         taskCount={displayTasks?.length}
+        selectLabel={
+          displayTasks && displayTasks.length > 0 && selectedIds.size === 0
+            ? renderedTaskIds.length > MAX_BULK_TASKS
+              ? `Select first ${MAX_BULK_TASKS} of ${renderedTaskIds.length} tasks`
+              : "Select all displayed"
+            : undefined
+        }
+        onSelect={
+          displayTasks && displayTasks.length > 0 && selectedIds.size === 0
+            ? () =>
+                setSelectedIds(
+                  new Set(renderedTaskIds.slice(0, MAX_BULK_TASKS)),
+                )
+            : undefined
+        }
       />
-      {displayTasks && displayTasks.length > 0 && selectedIds.size === 0 ? (
-        <div className="flex justify-end border-b border-border-hairline px-3.5 py-1">
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() =>
-              setSelectedIds(new Set(renderedTaskIds.slice(0, MAX_BULK_TASKS)))
-            }
-          >
-            Select{" "}
-            {renderedTaskIds.length > MAX_BULK_TASKS
-              ? `first ${MAX_BULK_TASKS} of ${renderedTaskIds.length}`
-              : "all displayed"}
-          </Button>
-        </div>
-      ) : null}
       {selectedIds.size > 0 ? (
         <BulkToolbar
           tasks={groups

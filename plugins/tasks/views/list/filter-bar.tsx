@@ -151,6 +151,8 @@ export function ListFilterBar({
   onSortChange,
   labelOptions,
   taskCount,
+  selectLabel,
+  onSelect,
 }: {
   filters: ListFilterState;
   onChange: (filters: ListFilterState) => void;
@@ -158,6 +160,8 @@ export function ListFilterBar({
   onSortChange: (sort: TaskSort) => void;
   labelOptions: readonly LabelFilterOption[];
   taskCount: number | undefined;
+  selectLabel?: string;
+  onSelect?: () => void;
 }) {
   const [labelSearch, setLabelSearch] = useState("");
   const keepOpen = (event: Event) => event.preventDefault();
@@ -343,8 +347,20 @@ export function ListFilterBar({
           </button>
         ) : null}
       </div>
-      {/* Sort and the count sit outside the scroller so they stay visible and
-          aligned however far the filter chips overflow. */}
+      {/* Selection, sort, and count stay outside the scroller so list actions
+          remain visible however far the filter chips overflow. */}
+      {selectLabel && onSelect ? (
+        <button
+          type="button"
+          aria-label={selectLabel}
+          title={selectLabel}
+          onClick={onSelect}
+          className="flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-dashed border-border px-2.5 text-xs text-muted-foreground hover:border-input hover:text-foreground max-md:pointer-coarse:h-8"
+        >
+          <Icon name="Square" className="size-3" />
+          Select
+        </button>
+      ) : null}
       <SortChip sort={sort} onChange={onSortChange} />
       <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-subtle-foreground">
         {taskCount === undefined
