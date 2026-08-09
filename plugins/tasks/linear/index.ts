@@ -23,6 +23,9 @@ export interface LinearRuntime {
   status(): Promise<LinearSyncStatus & { configured: boolean }>;
   sync(signal?: AbortSignal): Promise<LinearSyncResult>;
   projects(): ReturnType<LinearMappingStore["listLinearProjects"]>;
+  relations(
+    taskId: string,
+  ): ReturnType<LinearMappingStore["listBlockingRelationsByTask"]>;
 }
 
 export function registerLinearIntegration(
@@ -137,6 +140,7 @@ export function registerLinearIntegration(
     mutations,
     sync,
     projects: () => mappings.listLinearProjects(),
+    relations: (taskId) => mappings.listBlockingRelationsByTask(taskId),
     async status() {
       const configured = Boolean(await configuredKey());
       if (!configured)

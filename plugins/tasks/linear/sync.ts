@@ -193,6 +193,17 @@ export function createLinearSyncService(
         typeof deps.client === "function" ? await deps.client() : deps.client;
       // All network work and all validation happen before the first mutation.
       const snapshot = await client.viewerAssignedIssues(signal);
+      const [projects, labels, blockingRelations] = await Promise.all([
+        client.projects(signal),
+        client.issueLabels(signal),
+        client.blockingRelationsByIssueIds(
+          snapshot.issues.map((issue) => issue.id),
+          signal,
+        ),
+      ]);
+      const blockingByIssue = new Map(
+        blockingRelations.map((entry) => [entry.linearIssueId, entry]),
+      );
       validateSnapshot(snapshot.issues);
       viewerName = snapshot.viewerName;
       activeIssueCount = snapshot.issues.length;
@@ -217,6 +228,15 @@ export function createLinearSyncService(
         updatedTasks = 0,
         deactivatedTasks = 0;
       deps.store.transaction(() => {
+        deps.mappings.replaceLinearProjects(projects);
+        deps.mappings.replaceLinearLabels(
+          labels.map((label) => ({
+            id: label.id,
+            name: label.name,
+            color: label.color,
+            teamId: label.team?.id ?? null,
+          })),
+        );
         const teams = new Map(
           snapshot.issues.map((issue) => [issue.team.id, issue.team]),
         );
@@ -252,6 +272,59 @@ export function createLinearSyncService(
               teamName: team.name,
             });
             changedProjects.push(mapping.projectId);
+          }
+        }
+
+        for (const team of deps.mappings.listTeamMappings()) {
+          const projectId = team.projectId;
+          const available = deps.mappings.listLinearLabelsForTeam(
+            team.linearTeamId,
+          );
+          const desired = new Set(available.map((label) => label.id));
+          const localByName = new Map(
+            deps.store.tasks
+              .listLabels(projectId)
+              .map((label) => [label.name.toLocaleLowerCase(), label]),
+          );
+          for (const label of available) {
+            const existingMapping = deps.mappings.getLinearLabelMapping(
+              label.id,
+              projectId,
+            );
+            let local = existingMapping
+              ? deps.store.tasks.getLabel(existingMapping.labelId)
+              : localByName.get(label.name.toLocaleLowerCase());
+            if (!local) {
+              local = deps.store.tasks.createLabel({
+                projectId,
+                name: label.name,
+                color: label.color,
+              });
+              localByName.set(label.name.toLocaleLowerCase(), local);
+              changedProjects.push(projectId);
+            } else if (
+              local.name !== label.name ||
+              local.color.toLocaleLowerCase() !==
+                label.color.toLocaleLowerCase()
+            ) {
+              local = deps.store.tasks.updateLabel(local.id, {
+                name: label.name,
+                color: label.color,
+              });
+              changedProjects.push(projectId);
+            }
+            deps.mappings.upsertLinearLabelMapping({
+              linearLabelId: label.id,
+              projectId,
+              labelId: local.id,
+            });
+          }
+          for (const mapping of deps.mappings.listLinearLabelMappings(
+            projectId,
+          )) {
+            if (desired.has(mapping.linearLabelId)) continue;
+            if (deps.store.tasks.deleteLabel(mapping.labelId))
+              changedProjects.push(projectId);
           }
         }
 
@@ -308,6 +381,57 @@ export function createLinearSyncService(
             linearProjectName: issue.project?.name ?? null,
             active: true,
           });
+          const desiredLabelIds = issue.labelIds.map((linearLabelId) => {
+            const labelMapping = deps.mappings.getLinearLabelMapping(
+              linearLabelId,
+              team.projectId,
+            );
+            if (!labelMapping)
+              throw new LinearMappingError(
+                `Linear label ${linearLabelId} is not available to team ${issue.team.key}`,
+              );
+            return labelMapping.labelId;
+          });
+          const currentLabelIds = deps.store.tasks
+            .listTaskLabels(task.id)
+            .map((link) => link.labelId);
+          const desiredLabelSet = new Set(desiredLabelIds);
+          const currentLabelSet = new Set(currentLabelIds);
+          let labelsChanged = currentLabelIds.length !== desiredLabelIds.length;
+          for (const labelId of currentLabelIds) {
+            if (!desiredLabelSet.has(labelId)) {
+              deps.store.tasks.removeTaskLabel(task.id, labelId);
+              labelsChanged = true;
+            }
+          }
+          for (const labelId of desiredLabelIds) {
+            if (!currentLabelSet.has(labelId)) {
+              deps.store.tasks.addTaskLabel(task.id, labelId);
+              labelsChanged = true;
+            }
+          }
+          if (labelsChanged) changedTasks.set(task.id, task.projectId);
+          const issueBlocking = blockingByIssue.get(issue.id);
+          const relationsChanged = deps.mappings.replaceBlockingRelations(
+            issue.id,
+            [
+              ...(issueBlocking?.blocks ?? []).map((related) => ({
+                direction: "blocks" as const,
+                relatedLinearIssueId: related.id,
+                identifier: related.identifier,
+                title: related.title,
+                url: related.url,
+              })),
+              ...(issueBlocking?.blockedBy ?? []).map((related) => ({
+                direction: "blocked_by" as const,
+                relatedLinearIssueId: related.id,
+                identifier: related.identifier,
+                title: related.title,
+                url: related.url,
+              })),
+            ],
+          );
+          if (relationsChanged) changedTasks.set(task.id, task.projectId);
         }
 
         for (const mapping of missing) {

@@ -18,6 +18,7 @@ const issue = {
   archivedAt: null,
   assignee: { id: "viewer-1" },
   project: { id: "project-1", name: "Core platform" },
+  labelIds: [],
   team: { id: "team-1", key: "ENG", name: "Engineering" },
   state: { id: "state-1", name: "Started", type: "started", position: 1 },
 };
@@ -76,6 +77,119 @@ describe("Linear GraphQL client", () => {
       "https://api.linear.app/graphql",
       expect.anything(),
     );
+  });
+
+  it("loads project and label catalogs with Linear visual metadata", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const operationName = JSON.parse(String(init?.body)).operationName;
+      const pageInfo = { hasNextPage: false, endCursor: null };
+      return response({
+        data:
+          operationName === "Projects"
+            ? {
+                projects: {
+                  nodes: [
+                    {
+                      id: "project-roster",
+                      name: "Roster",
+                      icon: "Ship",
+                      color: "#eb5757",
+                    },
+                  ],
+                  pageInfo,
+                },
+              }
+            : {
+                issueLabels: {
+                  nodes: [
+                    {
+                      id: "label-api",
+                      name: "API",
+                      color: "#4F46E5",
+                      team: { id: "team-1" },
+                    },
+                  ],
+                  pageInfo,
+                },
+              },
+      });
+    });
+    const client = createLinearClient({ apiKey: "key", fetch });
+    await expect(client.projects()).resolves.toEqual([
+      {
+        id: "project-roster",
+        name: "Roster",
+        icon: "Ship",
+        color: "#eb5757",
+      },
+    ]);
+    await expect(client.issueLabels()).resolves.toEqual([
+      {
+        id: "label-api",
+        name: "API",
+        color: "#4F46E5",
+        team: { id: "team-1" },
+      },
+    ]);
+  });
+
+  it("normalizes both directions of blocking relations", async () => {
+    const relationTarget = {
+      id: "issue-2",
+      identifier: "ENG-2",
+      title: "Dependency",
+      url: "https://linear.app/acme/issue/ENG-2",
+    };
+    const source = {
+      id: "issue-3",
+      identifier: "ENG-3",
+      title: "Prerequisite",
+      url: "https://linear.app/acme/issue/ENG-3",
+    };
+    const client = createLinearClient({
+      apiKey: "key",
+      fetch: async () =>
+        response({
+          data: {
+            issues: {
+              nodes: [
+                {
+                  id: issue.id,
+                  relations: {
+                    nodes: [
+                      {
+                        type: "blocks",
+                        issue: { ...issue, url: issue.url },
+                        relatedIssue: relationTarget,
+                      },
+                    ],
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                  },
+                  inverseRelations: {
+                    nodes: [
+                      {
+                        type: "blocks",
+                        issue: source,
+                        relatedIssue: { ...issue, url: issue.url },
+                      },
+                    ],
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+    });
+    await expect(
+      client.blockingRelationsByIssueIds([issue.id]),
+    ).resolves.toEqual([
+      {
+        linearIssueId: issue.id,
+        blocks: [relationTarget],
+        blockedBy: [source],
+      },
+    ]);
   });
 
   it.each([

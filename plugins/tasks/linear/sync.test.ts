@@ -25,6 +25,7 @@ function issue(overrides: Partial<LinearIssue> = {}): LinearIssue {
     archivedAt: null,
     assignee: { id: "viewer" },
     project: null,
+    labelIds: [],
     team: { id: "team-per", key: "PER", name: "People" },
     state: { id: "started", name: "Started", type: "started", position: 1 },
     ...overrides,
@@ -45,6 +46,30 @@ function setup(active: LinearIssue[] = [issue()]) {
       viewerName: "Viewer",
       issues: active,
     })),
+    projects: vi.fn(async () =>
+      [
+        ...new Map(
+          active
+            .filter((item) => item.project)
+            .map((item) => [item.project!.id, item.project!]),
+        ).values(),
+      ].map((project) => ({
+        ...project,
+        icon: null,
+        color: "#5e6ad2",
+      })),
+    ),
+    issueLabels: vi.fn(async () => [
+      ...new Map(
+        active.flatMap((item) =>
+          item.labelIds.map((labelId) => [
+            labelId,
+            { id: labelId, name: labelId, color: "#bec2c8", team: null },
+          ]),
+        ),
+      ).values(),
+    ]),
+    blockingRelationsByIssueIds: vi.fn(async () => []),
     issuesByIds: vi.fn(async () => []),
     teamStates: vi.fn(async () => []),
     updateIssue: vi.fn(),
@@ -170,7 +195,15 @@ describe("Linear projection and reconciliation", () => {
       linearProjectName: "Alpha",
     });
     expect(h.mappings.listLinearProjects()).toEqual({
-      projects: [{ id: "project-a", name: "Alpha", issueCount: 1 }],
+      projects: [
+        {
+          id: "project-a",
+          name: "Alpha",
+          icon: null,
+          color: "#5e6ad2",
+          issueCount: 1,
+        },
+      ],
       withoutProjectCount: 0,
     });
 
@@ -180,7 +213,15 @@ describe("Linear projection and reconciliation", () => {
     });
     await h.service.sync();
     expect(h.mappings.listLinearProjects()).toEqual({
-      projects: [{ id: "project-b", name: "Beta", issueCount: 1 }],
+      projects: [
+        {
+          id: "project-b",
+          name: "Beta",
+          icon: null,
+          color: "#5e6ad2",
+          issueCount: 1,
+        },
+      ],
       withoutProjectCount: 0,
     });
     expect(h.store.tasks.listTasks({ linearProjectId: "project-a" })).toEqual(
@@ -188,6 +229,90 @@ describe("Linear projection and reconciliation", () => {
     );
     expect(h.store.tasks.listTasks({ linearProjectId: "project-b" })).toEqual([
       expect.objectContaining({ id: task.id }),
+    ]);
+  });
+
+  it("imports the complete project and label catalogs plus blocking relations", async () => {
+    const dependency = issue({
+      id: "issue-2",
+      identifier: "PER-2166",
+      title: "Dependency",
+    });
+    const active = [
+      issue({
+        project: { id: "project-a", name: "Alpha" },
+        labelIds: ["label-api"],
+      }),
+      dependency,
+    ];
+    const h = setup(active);
+    vi.mocked(h.client.projects).mockResolvedValue([
+      { id: "project-a", name: "Alpha", icon: "Ship", color: "#eb5757" },
+      { id: "project-empty", name: "Roster", icon: null, color: "#eb5757" },
+    ]);
+    vi.mocked(h.client.issueLabels).mockResolvedValue([
+      {
+        id: "label-api",
+        name: "API",
+        color: "#4F46E5",
+        team: null,
+      },
+      {
+        id: "label-unused",
+        name: "Unused",
+        color: "#bec2c8",
+        team: { id: "team-per" },
+      },
+    ]);
+    vi.mocked(h.client.blockingRelationsByIssueIds).mockResolvedValue([
+      {
+        linearIssueId: "issue-1",
+        blocks: [],
+        blockedBy: [
+          {
+            id: dependency.id,
+            identifier: dependency.identifier,
+            title: dependency.title,
+            url: dependency.url,
+          },
+        ],
+      },
+    ]);
+
+    expect((await h.service.sync()).ok).toBe(true);
+    expect(h.mappings.listLinearProjects()).toEqual({
+      projects: [
+        {
+          id: "project-a",
+          name: "Alpha",
+          icon: "Ship",
+          color: "#eb5757",
+          issueCount: 1,
+        },
+        {
+          id: "project-empty",
+          name: "Roster",
+          icon: null,
+          color: "#eb5757",
+          issueCount: 0,
+        },
+      ],
+      withoutProjectCount: 1,
+    });
+    const task = h.store.tasks.getTaskByKey("PER-2165")!;
+    expect(h.store.tasks.listLabels(task.projectId)).toEqual([
+      expect.objectContaining({ name: "API", color: "#4F46E5" }),
+      expect.objectContaining({ name: "Unused", color: "#bec2c8" }),
+    ]);
+    expect(h.store.tasks.listLabelsForTask(task.id)).toEqual([
+      expect.objectContaining({ name: "API" }),
+    ]);
+    expect(h.mappings.listBlockingRelationsByTask(task.id)).toEqual([
+      expect.objectContaining({
+        direction: "blocked_by",
+        identifier: "PER-2166",
+        taskKey: "PER-2166",
+      }),
     ]);
   });
 

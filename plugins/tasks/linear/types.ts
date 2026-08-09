@@ -16,6 +16,33 @@ export interface LinearProjectRef {
   name: string;
 }
 
+export interface LinearProject {
+  id: string;
+  name: string;
+  icon: string | null;
+  color: string;
+}
+
+export interface LinearLabel {
+  id: string;
+  name: string;
+  color: string;
+  team: { id: string } | null;
+}
+
+export interface LinearRelatedIssue {
+  id: string;
+  identifier: string;
+  title: string;
+  url: string;
+}
+
+export interface LinearIssueBlocking {
+  linearIssueId: string;
+  blocks: LinearRelatedIssue[];
+  blockedBy: LinearRelatedIssue[];
+}
+
 export interface LinearIssue {
   id: string;
   identifier: string;
@@ -28,6 +55,7 @@ export interface LinearIssue {
   archivedAt: string | null;
   assignee: { id: string } | null;
   project: LinearProjectRef | null;
+  labelIds: string[];
   team: LinearTeam;
   state: LinearWorkflowState;
 }
@@ -48,6 +76,12 @@ export interface LinearIssueUpdate {
 
 export interface LinearClient {
   viewerAssignedIssues(signal?: AbortSignal): Promise<LinearAssignedSnapshot>;
+  projects(signal?: AbortSignal): Promise<LinearProject[]>;
+  issueLabels(signal?: AbortSignal): Promise<LinearLabel[]>;
+  blockingRelationsByIssueIds(
+    ids: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<LinearIssueBlocking[]>;
   issuesByIds(
     ids: readonly string[],
     signal?: AbortSignal,

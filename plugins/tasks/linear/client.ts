@@ -4,7 +4,10 @@ import type {
   LinearAssignedSnapshot,
   LinearClient,
   LinearIssue,
+  LinearIssueBlocking,
   LinearIssueUpdate,
+  LinearLabel,
+  LinearProject,
   LinearWorkflowState,
 } from "./types";
 
@@ -24,7 +27,26 @@ const stateSchema = z.object({
   type: z.string(),
   position: z.number(),
 });
-const projectSchema = z.object({ id: z.string(), name: z.string() });
+const projectRefSchema = z.object({ id: z.string(), name: z.string() });
+const projectColorSchema = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, "Expected a six-digit hex color");
+const projectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  icon: z.string().nullable(),
+  color: projectColorSchema,
+});
+const labelSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  color: projectColorSchema,
+  team: z.object({ id: z.string() }).nullable(),
+});
+const pageInfoSchema = z.object({
+  hasNextPage: z.boolean(),
+  endCursor: z.string().nullable(),
+});
 const isoTimestampSchema = z.iso.datetime({ offset: true });
 const calendarDateSchema = z.iso.date();
 const linearIssueUrlSchema = z.url().refine((value) => {
@@ -38,6 +60,23 @@ const linearIssueUrlSchema = z.url().refine((value) => {
     url.pathname.split("/").includes("issue")
   );
 }, "Expected a canonical Linear issue URL");
+const relatedIssueSchema = z.object({
+  id: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+  url: linearIssueUrlSchema,
+});
+const relationSchema = z.object({
+  type: z.string(),
+  issue: relatedIssueSchema,
+  relatedIssue: relatedIssueSchema,
+});
+const boundedConnection = <T extends z.ZodType>(node: T) =>
+  z
+    .object({ nodes: z.array(node), pageInfo: pageInfoSchema })
+    .refine((connection) => !connection.pageInfo.hasNextPage, {
+      message: "Nested Linear result limit exceeded",
+    });
 const issueSchema = z.object({
   id: z.string(),
   identifier: z.string(),
@@ -49,13 +88,15 @@ const issueSchema = z.object({
   updatedAt: isoTimestampSchema,
   archivedAt: isoTimestampSchema.nullable(),
   assignee: z.object({ id: z.string() }).nullable(),
-  project: projectSchema.nullable(),
+  project: projectRefSchema.nullable(),
+  labelIds: z.array(z.string()),
   team: teamSchema,
   state: stateSchema,
 });
-const pageInfoSchema = z.object({
-  hasNextPage: z.boolean(),
-  endCursor: z.string().nullable(),
+const issueBlockingNodeSchema = z.object({
+  id: z.string(),
+  relations: boundedConnection(relationSchema),
+  inverseRelations: boundedConnection(relationSchema),
 });
 const graphQLErrorsSchema = z
   .array(
@@ -92,6 +133,27 @@ const statesSchema = z.object({
       nodes: z.array(stateSchema),
       pageInfo: pageInfoSchema,
     }),
+  }),
+});
+const projectsSchema = z.object({
+  data: z.object({
+    projects: z.object({
+      nodes: z.array(projectSchema),
+      pageInfo: pageInfoSchema,
+    }),
+  }),
+});
+const labelsSchema = z.object({
+  data: z.object({
+    issueLabels: z.object({
+      nodes: z.array(labelSchema),
+      pageInfo: pageInfoSchema,
+    }),
+  }),
+});
+const issueBlockingSchema = z.object({
+  data: z.object({
+    issues: z.object({ nodes: z.array(issueBlockingNodeSchema) }),
   }),
 });
 const updateSchema = z.object({
@@ -134,11 +196,14 @@ export interface CreateLinearClientOptions {
   timeoutMs?: number;
 }
 
-const ISSUE_FIELDS = `id identifier title description priority dueDate url updatedAt archivedAt assignee { id } project { id name } team { id key name } state { id name type position }`;
+const ISSUE_FIELDS = `id identifier title description priority dueDate url updatedAt archivedAt assignee { id } project { id name } labelIds team { id key name } state { id name type position }`;
 const QUERIES = {
   ViewerAssignedIssues: `query ViewerAssignedIssues($after: String) { viewer { id name assignedIssues(first: 100, after: $after, filter: { state: { type: { nin: ["completed", "canceled", "duplicate"] } } }) { nodes { ${ISSUE_FIELDS} } pageInfo { hasNextPage endCursor } } } }`,
   IssuesByIds: `query IssuesByIds($ids: [ID!]!, $includeArchived: Boolean!) { issues(first: 50, filter: { id: { in: $ids } }, includeArchived: $includeArchived) { nodes { ${ISSUE_FIELDS} } } }`,
   TeamStates: `query TeamStates($teamId: ID!, $after: String) { workflowStates(first: 100, after: $after, filter: { team: { id: { eq: $teamId } } }) { nodes { id name type position } pageInfo { hasNextPage endCursor } } }`,
+  Projects: `query Projects($after: String) { projects(first: 100, after: $after, includeArchived: false) { nodes { id name icon color } pageInfo { hasNextPage endCursor } } }`,
+  IssueLabels: `query IssueLabels($after: String) { issueLabels(first: 100, after: $after, includeArchived: false) { nodes { id name color team { id } } pageInfo { hasNextPage endCursor } } }`,
+  IssueBlocking: `query IssueBlocking($ids: [ID!]!) { issues(first: 25, filter: { id: { in: $ids } }) { nodes { id relations(first: 100) { nodes { type issue { id identifier title url } relatedIssue { id identifier title url } } pageInfo { hasNextPage endCursor } } inverseRelations(first: 100) { nodes { type issue { id identifier title url } relatedIssue { id identifier title url } } pageInfo { hasNextPage endCursor } } } } }`,
   UpdateIssue: `mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { ${ISSUE_FIELDS} } } }`,
   CreateComment: `mutation CreateComment($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success comment { id } } }`,
 } as const;
@@ -255,7 +320,7 @@ export function createLinearClient(
       if (!response.ok || !envelope.success || graphQLErrors.length > 0)
         throw new LinearApiError(
           "LINEAR_API_ERROR",
-          "Linear API request failed.",
+          `Linear API request failed (${operationName}).`,
         );
       const parsed = schema.safeParse(json);
       if (!parsed.success)
@@ -269,7 +334,9 @@ export function createLinearClient(
       if (signal?.aborted && !timedOut) throw new LinearRequestCanceled();
       throw new LinearApiError(
         "LINEAR_API_ERROR",
-        timedOut ? "Linear request timed out." : "Linear API request failed.",
+        timedOut
+          ? `Linear request timed out (${operationName}).`
+          : `Linear API request failed (${operationName}).`,
       );
     } finally {
       clearTimeout(timer);
@@ -317,6 +384,79 @@ export function createLinearClient(
         "LINEAR_API_ERROR",
         "Linear page limit exceeded.",
       );
+    },
+    async projects(signal) {
+      const projects: LinearProject[] = [];
+      let after: string | null = null;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const result: z.infer<typeof projectsSchema> = await request(
+          "Projects",
+          { after },
+          projectsSchema,
+          signal,
+        );
+        projects.push(...result.data.projects.nodes);
+        const info = result.data.projects.pageInfo;
+        if (!info.hasNextPage) return projects;
+        if (!info.endCursor)
+          throw new LinearApiError(
+            "LINEAR_API_ERROR",
+            "Linear returned invalid pagination data.",
+          );
+        after = info.endCursor;
+      }
+      throw new LinearApiError(
+        "LINEAR_API_ERROR",
+        "Linear page limit exceeded.",
+      );
+    },
+    async issueLabels(signal) {
+      const labels: LinearLabel[] = [];
+      let after: string | null = null;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const result: z.infer<typeof labelsSchema> = await request(
+          "IssueLabels",
+          { after },
+          labelsSchema,
+          signal,
+        );
+        labels.push(...result.data.issueLabels.nodes);
+        const info = result.data.issueLabels.pageInfo;
+        if (!info.hasNextPage) return labels;
+        if (!info.endCursor)
+          throw new LinearApiError(
+            "LINEAR_API_ERROR",
+            "Linear returned invalid pagination data.",
+          );
+        after = info.endCursor;
+      }
+      throw new LinearApiError(
+        "LINEAR_API_ERROR",
+        "Linear page limit exceeded.",
+      );
+    },
+    async blockingRelationsByIssueIds(ids, signal) {
+      const blocking: LinearIssueBlocking[] = [];
+      for (let start = 0; start < ids.length; start += 25) {
+        const result = await request(
+          "IssueBlocking",
+          { ids: ids.slice(start, start + 25) },
+          issueBlockingSchema,
+          signal,
+        );
+        blocking.push(
+          ...result.data.issues.nodes.map((node) => ({
+            linearIssueId: node.id,
+            blocks: node.relations.nodes
+              .filter((relation) => relation.type === "blocks")
+              .map((relation) => relation.relatedIssue),
+            blockedBy: node.inverseRelations.nodes
+              .filter((relation) => relation.type === "blocks")
+              .map((relation) => relation.issue),
+          })),
+        );
+      }
+      return blocking;
     },
     async issuesByIds(ids, signal) {
       const issues: LinearIssue[] = [];

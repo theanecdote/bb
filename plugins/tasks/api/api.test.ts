@@ -52,6 +52,9 @@ describe("Tasks RPC domain API", () => {
     });
     const client: LinearClient = {
       viewerAssignedIssues: vi.fn(),
+      projects: vi.fn(),
+      issueLabels: vi.fn(),
+      blockingRelationsByIssueIds: vi.fn(),
       issuesByIds: vi.fn(),
       createComment: vi.fn(),
       teamStates: vi.fn(async () => {
@@ -88,6 +91,24 @@ describe("Tasks RPC domain API", () => {
       error: {
         code: "linear_project_readonly",
         message: "Linear project prefixes are managed by Linear",
+      },
+    });
+    const importedLabel = store.tasks.createLabel({
+      projectId: project.id,
+      name: "Linear label",
+      color: "#4F46E5",
+    });
+    await expect(
+      harness.callRpc("updateTask", {
+        taskId: task.id,
+        labelIds: [importedLabel.id],
+        authorName: "Reviewer",
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: {
+        code: "linear_write_failed",
+        message: "Labels on this task are managed by Linear",
       },
     });
     const move = await harness.callRpc("boardMove", {
@@ -145,6 +166,9 @@ describe("Tasks RPC domain API", () => {
     });
     const client: LinearClient = {
       viewerAssignedIssues: vi.fn(),
+      projects: vi.fn(),
+      issueLabels: vi.fn(),
+      blockingRelationsByIssueIds: vi.fn(),
       issuesByIds: vi.fn(),
       teamStates: vi.fn(async () => {
         throw new LinearApiError(
@@ -213,6 +237,9 @@ describe("Tasks RPC domain API", () => {
     });
     const client: LinearClient = {
       viewerAssignedIssues: vi.fn(),
+      projects: vi.fn(),
+      issueLabels: vi.fn(),
+      blockingRelationsByIssueIds: vi.fn(),
       issuesByIds: vi.fn(),
       teamStates: vi.fn(),
       updateIssue: vi.fn(),
@@ -392,6 +419,9 @@ describe("Tasks RPC domain API", () => {
     });
     const client: LinearClient = {
       viewerAssignedIssues: vi.fn(),
+      projects: vi.fn(),
+      issueLabels: vi.fn(),
+      blockingRelationsByIssueIds: vi.fn(),
       issuesByIds: vi.fn(),
       createComment: vi.fn(),
       teamStates: vi.fn(),

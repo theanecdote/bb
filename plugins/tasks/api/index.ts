@@ -719,14 +719,31 @@ export function registerHandlers(
     status(): Promise<LinearSyncStatus & { configured: boolean }>;
     sync(): Promise<LinearSyncResult>;
     projects(): {
-      projects: Array<{ id: string; name: string; issueCount: number }>;
+      projects: Array<{
+        id: string;
+        name: string;
+        icon: string | null;
+        color: string;
+        issueCount: number;
+      }>;
       withoutProjectCount: number;
     };
+    relations(taskId: string): Array<{
+      direction: "blocks" | "blocked_by";
+      relatedLinearIssueId: string;
+      identifier: string;
+      title: string;
+      url: string;
+      taskKey: string | null;
+    }>;
   },
 ): PluginRpcHandlers<typeof tasksRpcContract> {
   return {
     listLinearProjects() {
       return linear?.projects() ?? { projects: [], withoutProjectCount: 0 };
+    },
+    listLinearBlockingRelations(input) {
+      return { relations: linear?.relations(input.taskId) ?? [] };
     },
     linearStatus: async () =>
       linear
@@ -900,6 +917,19 @@ export function registerHandlers(
         validateTaskParent(store, current.projectId, parentTaskId, current.id);
         if (input.labelIds) {
           validateTaskLabels(store, current.projectId, input.labelIds);
+          if (
+            mutations?.isMappedTask(current.id) &&
+            labelsChanged(
+              store.tasks
+                .listTaskLabels(current.id)
+                .map((link) => link.labelId),
+              input.labelIds,
+            )
+          )
+            fail(
+              "linear_write_failed",
+              "Labels on this task are managed by Linear",
+            );
         }
         const patch = {
           title: input.title,
@@ -1049,6 +1079,7 @@ export function registerHandlers(
         if (result.statusChanged) publishCommentsChanged(bb, result.task.id);
         return { ok: true, task: result.task };
       } catch (error) {
+        if (error instanceof TasksDomainFailure) return taskFailure(error);
         if (error instanceof LinearMutationError)
           return taskFailure(
             new TasksDomainFailure({
@@ -1061,11 +1092,22 @@ export function registerHandlers(
       }
     },
     createLabel(input) {
+      if (mutations?.isMappedProject(input.projectId))
+        throw new TasksDomainFailure({
+          code: "linear_project_readonly",
+          message: "Labels in this project are managed by Linear",
+        });
       const label = store.tasks.createLabel(input);
       publishProjectsChanged(bb, label.projectId);
       return { label };
     },
     updateLabel(input) {
+      const current = store.tasks.getLabel(input.labelId);
+      if (current && mutations?.isMappedProject(current.projectId))
+        throw new TasksDomainFailure({
+          code: "linear_project_readonly",
+          message: "Labels in this project are managed by Linear",
+        });
       const label = store.tasks.updateLabel(input.labelId, {
         name: input.name,
         color: input.color,
@@ -1075,6 +1117,11 @@ export function registerHandlers(
     },
     deleteLabel(input) {
       const label = store.tasks.getLabel(input.labelId);
+      if (label && mutations?.isMappedProject(label.projectId))
+        throw new TasksDomainFailure({
+          code: "linear_project_readonly",
+          message: "Labels in this project are managed by Linear",
+        });
       const deleted = store.tasks.deleteLabel(input.labelId);
       if (deleted && label) publishProjectsChanged(bb, label.projectId);
       return { deleted };
@@ -1306,9 +1353,23 @@ export function registerTasksApi(
     status(): Promise<LinearSyncStatus & { configured: boolean }>;
     sync(): Promise<LinearSyncResult>;
     projects(): {
-      projects: Array<{ id: string; name: string; issueCount: number }>;
+      projects: Array<{
+        id: string;
+        name: string;
+        icon: string | null;
+        color: string;
+        issueCount: number;
+      }>;
       withoutProjectCount: number;
     };
+    relations(taskId: string): Array<{
+      direction: "blocks" | "blocked_by";
+      relatedLinearIssueId: string;
+      identifier: string;
+      title: string;
+      url: string;
+      taskKey: string | null;
+    }>;
   },
 ): ReturnType<typeof registerHandlers> {
   const handlers = registerHandlers(bb, store, mutations, linear);

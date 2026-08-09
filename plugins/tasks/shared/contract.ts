@@ -111,10 +111,26 @@ export const linearProjectSchema = z
   .object({
     id: nonBlankStringSchema,
     name: nonBlankStringSchema,
+    icon: z.string().nullable(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     issueCount: z.number().int().nonnegative(),
   })
   .strict();
 export type LinearProject = z.infer<typeof linearProjectSchema>;
+
+export const linearBlockingRelationSchema = z
+  .object({
+    direction: z.enum(["blocks", "blocked_by"]),
+    relatedLinearIssueId: nonBlankStringSchema,
+    identifier: nonBlankStringSchema,
+    title: nonBlankStringSchema,
+    url: z.string().url(),
+    taskKey: z.string().nullable(),
+  })
+  .strict();
+export type LinearBlockingRelation = z.infer<
+  typeof linearBlockingRelationSchema
+>;
 
 export const taskSchema = z
   .object({
@@ -589,6 +605,12 @@ export const tasksRpcContract = defineRpcContract({
         projects: z.array(linearProjectSchema),
         withoutProjectCount: z.number().int().nonnegative(),
       })
+      .strict(),
+  },
+  listLinearBlockingRelations: {
+    input: z.object({ taskId: idSchema }).strict(),
+    output: z
+      .object({ relations: z.array(linearBlockingRelationSchema) })
       .strict(),
   },
   createTask: {

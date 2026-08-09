@@ -23,6 +23,7 @@ import {
 } from "@bb/shared-ui/tooltip";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { LinearStatus } from "./linear-status.js";
+import { LinearProjectMark } from "./linear-project-mark.js";
 
 const SIDEBAR_WIDTH_KEY = "bb-tasks:sidebar-width";
 const SIDEBAR_DEFAULT_WIDTH = 208; // matches the old fixed w-52
@@ -391,7 +392,7 @@ export function TasksSidebar({
                       }
                       title={project.name}
                     >
-                      <Icon name="Folder" className="size-3.5 shrink-0" />
+                      <LinearProjectMark project={project} />
                       <span className="min-w-0 flex-1 truncate">
                         {project.name}
                       </span>

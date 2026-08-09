@@ -298,6 +298,66 @@ const MIGRATIONS = [
       UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
     END;
   `,
+  `
+    CREATE TABLE linear_projects (
+      linear_project_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      icon TEXT,
+      color TEXT NOT NULL CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]')
+    );
+
+    CREATE TABLE linear_labels (
+      linear_label_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),
+      linear_team_id TEXT,
+      active INTEGER NOT NULL CHECK (active IN (0, 1))
+    );
+
+    CREATE TABLE linear_label_mappings (
+      linear_label_id TEXT NOT NULL REFERENCES linear_labels(linear_label_id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      label_id TEXT NOT NULL UNIQUE REFERENCES labels(id) ON DELETE CASCADE,
+      PRIMARY KEY (linear_label_id, project_id)
+    );
+
+    CREATE TABLE linear_blocking_relations (
+      linear_issue_id TEXT NOT NULL,
+      direction TEXT NOT NULL CHECK (direction IN ('blocks', 'blocked_by')),
+      related_linear_issue_id TEXT NOT NULL,
+      related_identifier TEXT NOT NULL,
+      related_title TEXT NOT NULL,
+      related_url TEXT NOT NULL,
+      PRIMARY KEY (linear_issue_id, direction, related_linear_issue_id)
+    );
+
+    CREATE INDEX idx_linear_labels_team_active
+      ON linear_labels(linear_team_id, active);
+    CREATE INDEX idx_linear_blocking_relations_issue
+      ON linear_blocking_relations(linear_issue_id, direction);
+
+    CREATE TRIGGER task_list_revision_linear_projects_insert
+    AFTER INSERT ON linear_projects BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_linear_projects_update
+    AFTER UPDATE ON linear_projects BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_linear_projects_delete
+    AFTER DELETE ON linear_projects BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+
+    CREATE TRIGGER task_list_revision_linear_relations_insert
+    AFTER INSERT ON linear_blocking_relations BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER task_list_revision_linear_relations_delete
+    AFTER DELETE ON linear_blocking_relations BEGIN
+      UPDATE task_list_revision SET revision = revision + 1 WHERE id = 1;
+    END;
+  `,
 ] as const;
 
 export function initializeTasksSchema(db: PluginDatabase): void {
