@@ -312,6 +312,60 @@ describe("Tasks RPC domain API", () => {
     await harness.dispose();
   });
 
+  it("hydrates multiple task execution targets through one batched store call", async () => {
+    const { bb, harness } = createFakePluginHost({ pluginId: "tasks" });
+    const store = createStore(bb.storage.database());
+    const project = store.tasks.createProject({
+      name: "Targets",
+      prefix: "TGT",
+      color: "blue",
+      linkedBbProjectId: "proj_fallback",
+    });
+    const overridden = store.tasks.createTask({
+      projectId: project.id,
+      title: "Override",
+    });
+    const fallback = store.tasks.createTask({
+      projectId: project.id,
+      title: "Fallback",
+    });
+    store.setExecutionTarget(overridden.id, "proj_override");
+    const resolvedExecutionTargets = vi.spyOn(
+      store,
+      "resolvedExecutionTargets",
+    );
+    registerTasksApi(bb, store);
+
+    const result = tasksRpcContract.listTasks.output.parse(
+      await harness.callRpc("listTasks", { projectId: project.id }),
+    );
+    expect(result).toMatchObject({ ok: true });
+    if (!result.ok) throw new Error(result.error.message);
+    expect(resolvedExecutionTargets).toHaveBeenCalledOnce();
+    expect(new Set(resolvedExecutionTargets.mock.calls[0]![0])).toEqual(
+      new Set([overridden.id, fallback.id]),
+    );
+    expect(result.tasks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: overridden.id,
+          executionTarget: {
+            bbProjectId: "proj_override",
+            source: "task",
+          },
+        }),
+        expect.objectContaining({
+          id: fallback.id,
+          executionTarget: {
+            bbProjectId: "proj_fallback",
+            source: "tracker_project",
+          },
+        }),
+      ]),
+    );
+    await harness.dispose();
+  });
+
   it("deletes through the typed RPC policy and rejects saved-description references", async () => {
     const { bb, harness } = createFakePluginHost({ pluginId: "tasks" });
     const store = createStore(bb.storage.database());

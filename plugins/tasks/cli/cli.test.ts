@@ -586,6 +586,157 @@ describe("bb tasks CLI", () => {
     await harness.dispose();
   });
 
+  it("assigns batches in human and JSON modes and validates assign-only options and bounds", async () => {
+    const { bb, harness } = createFakePluginHost({ pluginId: "tasks" });
+    await plugin(bb);
+    stdout(
+      await harness.runCli([
+        "project",
+        "create",
+        "--name",
+        "Assignment",
+        "--prefix",
+        "ASN",
+      ]),
+    );
+    for (const title of ["First", "Second"])
+      stdout(
+        await harness.runCli(["create", "--project", "ASN", "--title", title]),
+      );
+
+    expect(stdout(await harness.runCli(["assign", "ASN-1"]))).toContain(
+      "ASN-1  already assigned",
+    );
+    expect(
+      JSON.parse(
+        stdout(await harness.runCli(["assign", "ASN-1", "ASN-2", "--json"])),
+      ),
+    ).toEqual({
+      results: [
+        expect.objectContaining({ key: "ASN-1", ok: true, claimed: false }),
+        expect.objectContaining({ key: "ASN-2", ok: true, claimed: false }),
+      ],
+    });
+    await expect(
+      harness.runCli(["assign", "ASN-1", "--start"]),
+    ).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: "--start requires --preset",
+    });
+    await expect(
+      harness.runCli(["assign", "ASN-1", "--preset", "Worker"]),
+    ).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: "--preset requires --start",
+    });
+    await expect(
+      harness.runCli(["assign", "ASN-1", "--preset", ""]),
+    ).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: "--preset requires --start",
+    });
+    await expect(
+      harness.runCli(["assign", "ASN-1", "--instructions", ""]),
+    ).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: "--instructions requires --start",
+    });
+    await expect(
+      harness.runCli(["assign", "ASN-1", "--start", "--preset", ""]),
+    ).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: "--start requires --preset",
+    });
+    await expect(
+      harness.runCli(["assign", ...Array.from({ length: 26 }, () => "ASN-1")]),
+    ).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: expect.stringContaining("Usage:"),
+    });
+
+    await harness.dispose();
+  });
+
+  it("runs the execution-target CLI lifecycle and validates projects and duplicates", async () => {
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "tasks",
+      sdk: {
+        projects: {
+          list: async () => [{ id: "proj_fallback" }, { id: "proj_override" }],
+        },
+      },
+    });
+    await plugin(bb);
+    stdout(
+      await harness.runCli([
+        "project",
+        "create",
+        "--name",
+        "Targets",
+        "--prefix",
+        "TGT",
+        "--link-bb-project",
+        "proj_fallback",
+      ]),
+    );
+    for (const title of ["First", "Second"])
+      stdout(
+        await harness.runCli(["create", "--project", "TGT", "--title", title]),
+      );
+
+    expect(
+      stdout(await harness.runCli(["execution-target", "list", "TGT-1"])),
+    ).toContain("proj_fallback");
+    expect(
+      JSON.parse(
+        stdout(
+          await harness.runCli([
+            "execution-target",
+            "set",
+            "TGT-1",
+            "TGT-2",
+            "--bb-project",
+            "proj_override",
+            "--json",
+          ]),
+        ),
+      ).results,
+    ).toEqual([
+      expect.objectContaining({ key: "TGT-1", claimed: false }),
+      expect.objectContaining({ key: "TGT-2", claimed: false }),
+    ]);
+    expect(
+      stdout(await harness.runCli(["execution-target", "clear", "TGT-1"])),
+    ).toContain("cleared");
+    expect(
+      JSON.parse(
+        stdout(
+          await harness.runCli(["execution-target", "list", "TGT-1", "--json"]),
+        ),
+      ).results[0].target,
+    ).toEqual({ bbProjectId: "proj_fallback", source: "tracker_project" });
+    await expect(
+      harness.runCli([
+        "execution-target",
+        "set",
+        "TGT-1",
+        "--bb-project",
+        "proj_missing",
+      ]),
+    ).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: expect.stringContaining("unavailable"),
+    });
+    await expect(
+      harness.runCli(["execution-target", "list", "TGT-1", "tgt-1"]),
+    ).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: "task keys must be unique",
+    });
+
+    await harness.dispose();
+  });
+
   it("rejects conflicting or invalid parent updates without mutation", async () => {
     const { bb, harness } = createFakePluginHost({ pluginId: "tasks" });
     await plugin(bb);

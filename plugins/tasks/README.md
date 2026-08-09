@@ -67,24 +67,25 @@ resolve on the invoking machine: inside an agent thread that is the thread's
 machine, otherwise the server's machine; pass `--machine <id-or-name>` to
 target another enrolled machine.
 
-| Command                                        | Purpose                                                                                                                             |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `bb tasks status`                              | Show the installed Tasks plugin name and version.                                                                                   |
-| `bb tasks project create\|list\|show\|update`  | Manage tracker projects, folders, colors, prefixes, and bb-project links.                                                           |
-| `bb tasks folder create\|list\|update`         | Organize tracker projects into nested folders.                                                                                      |
-| `bb tasks create`                              | Create a task with description, priority, labels, due date, optional parent, and file attachments (repeatable `--attach <path>`).   |
-| `bb tasks list`                                | Page/filter tasks by project, status, priority, label, active agents, or search text; supports `--sort`, `--limit`, and `--cursor`. |
-| `bb tasks show <key-or-id>`                    | Show the complete task record, including comments, attachments, subtasks, and attached threads.                                     |
-| `bb tasks update <key-or-id>`                  | Update status, priority, title, description, due date, or labels.                                                                   |
-| `bb tasks comment <key-or-id>`                 | Add a Markdown comment from inline text or a file; optionally notify the latest responding task agent.                              |
-| `bb tasks attachment add\|get\|list\|remove`   | Add, fetch, list, or remove attachments. Referenced attachments require `remove --remove-references`.                               |
-| `bb tasks preset list\|create\|update\|delete` | Manage reusable agent execution presets.                                                                                            |
-| `bb tasks delegate <key>`                      | Start and attach a new agent thread using a preset.                                                                                 |
-| `bb tasks assign <key...>`                     | Assign up to 25 tasks to a BB project; `--start --preset NAME` starts one worker per task.                                          |
-| `bb tasks attach <key-or-id>`                  | Attach the current bb thread to a task when it was not delegated from Tasks.                                                        |
-| `bb tasks threads <key>`                       | List the bb threads attached to a task.                                                                                             |
-| `bb tasks label create\|list\|delete`          | Manage project-scoped labels.                                                                                                       |
-| `bb tasks seed-demo --yes`                     | Create sample folders, projects, labels, tasks, and comments for evaluation.                                                        |
+| Command                                               | Purpose                                                                                                                             |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `bb tasks status`                                     | Show the installed Tasks plugin name and version.                                                                                   |
+| `bb tasks project create\|list\|show\|update`         | Manage tracker projects, folders, colors, prefixes, and bb-project links.                                                           |
+| `bb tasks folder create\|list\|update`                | Organize tracker projects into nested folders.                                                                                      |
+| `bb tasks create`                                     | Create a task with description, priority, labels, due date, optional parent, and file attachments (repeatable `--attach <path>`).   |
+| `bb tasks list`                                       | Page/filter tasks by project, status, priority, label, active agents, or search text; supports `--sort`, `--limit`, and `--cursor`. |
+| `bb tasks show <key-or-id>`                           | Show the complete task record, including comments, attachments, subtasks, and attached threads.                                     |
+| `bb tasks update <key-or-id>`                         | Update status, priority, title, description, due date, or labels.                                                                   |
+| `bb tasks comment <key-or-id>`                        | Add a Markdown comment from inline text or a file; optionally notify the latest responding task agent.                              |
+| `bb tasks attachment add\|get\|list\|remove`          | Add, fetch, list, or remove attachments. Referenced attachments require `remove --remove-references`.                               |
+| `bb tasks preset list\|create\|update\|delete`        | Manage reusable agent execution presets.                                                                                            |
+| `bb tasks delegate <key>`                             | Start and attach a new agent thread using a preset.                                                                                 |
+| `bb tasks assign <key...>`                            | Assign up to 25 tasks to a BB project; `--start --preset NAME` starts one worker per task.                                          |
+| `bb tasks execution-target list\|set\|clear <key...>` | Inspect, set, or clear task-level BB project targets for up to 25 tasks; cleared tasks fall back to their tracker-project link.     |
+| `bb tasks attach <key-or-id>`                         | Attach the current bb thread to a task when it was not delegated from Tasks.                                                        |
+| `bb tasks threads <key>`                              | List the bb threads attached to a task.                                                                                             |
+| `bb tasks label create\|list\|delete`                 | Manage project-scoped labels.                                                                                                       |
+| `bb tasks seed-demo --yes`                            | Create sample folders, projects, labels, tasks, and comments for evaluation.                                                        |
 
 Statuses are `backlog`, `todo`, `in_progress`, `in_review`, `done`, and
 `canceled`. Priorities are `urgent`, `high`, `medium`, `low`, and `none`.
@@ -106,7 +107,7 @@ defines the provider, model, reasoning level, permission mode, and reusable
 instructions. Presets are user-defined, so create the worker profiles your team
 uses repeatedly before dispatching work.
 
-Delegation creates a worker thread in the linked bb project, attaches that
+Delegation creates a worker thread in the resolved BB project, attaches that
 thread to the task, and advances a `backlog` or `todo` task to `in_progress`.
 The worker receives the task description, subtasks, attachments, recent
 comments, preset instructions, and a report-back contract. Its installed Tasks
@@ -183,8 +184,8 @@ uses polling only: do not expose a webhook or public share.
 
 Linear is authoritative for mapped issue status, title, description, priority,
 and due date. Mapped projects are import-only, so tasks cannot be created in
-them locally. Link each imported Tasks project to the correct BB project before
-delegating; delegation is unavailable until then. Linear sub-issues are
+them locally. Before delegating, set a task-level execution target or link its
+tracker project to the correct BB project as the fallback. Linear sub-issues are
 flattened into independent BB tasks. Labels and subtasks remain local.
 Attachments on mapped tasks or their comments are rejected, as are user
 comments containing BB attachment URLs. Ordinary user comments are written to

@@ -74,6 +74,7 @@ Commands:
   attachment add|get|list|remove
   preset list|show|create|update|delete
   assign                         Assign up to 25 tasks, optionally starting agents
+  execution-target list|set|clear
   dispatch                       Dispatch a task to a new agent thread
   attach                         Attach an agent thread to a task
   threads                        List threads attached to a task
@@ -1826,26 +1827,139 @@ async function runAssign(
   assertAllowed(args, ["bb-project", "preset", "instructions"], ["start"]);
   if (args.positionals.length < 1 || args.positionals.length > 25)
     throw new CliError(`Usage: ${ASSIGN_HELP}`);
-  if (new Set(args.positionals.map((key) => key.toUpperCase())).size !== args.positionals.length)
+  if (
+    new Set(args.positionals.map((key) => key.toUpperCase())).size !==
+    args.positionals.length
+  )
     throw new CliError("task keys must be unique");
   const start = args.flags.has("start");
   const presetName = option(args, "preset");
   if (start && !presetName) throw new CliError("--start requires --preset");
-  const tasks = await Promise.all(args.positionals.map((address) => resolveTask(domain, address)));
-  const preset = presetName ? resolvePreset(await listPresets(domain), presetName) : undefined;
+  if (!start && args.options.has("preset"))
+    throw new CliError("--preset requires --start");
+  if (!start && args.options.has("instructions"))
+    throw new CliError("--instructions requires --start");
+  const tasks = await Promise.all(
+    args.positionals.map((address) => resolveTask(domain, address)),
+  );
+  const preset = presetName
+    ? resolvePreset(await listPresets(domain), presetName)
+    : undefined;
   const input = delegationRpcContract.delegateMany.input.parse({
     invocationId: `cli-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    taskIds: tasks.map((task) => task.id), start,
+    taskIds: tasks.map((task) => task.id),
+    start,
     ...(preset ? { presetId: preset.id } : {}),
-    ...(option(args, "bb-project") ? { bbProjectId: option(args, "bb-project") } : {}),
-    ...(option(args, "instructions") ? { extraInstructions: option(args, "instructions") } : {}),
+    ...(option(args, "bb-project")
+      ? { bbProjectId: option(args, "bb-project") }
+      : {}),
+    ...(option(args, "instructions")
+      ? { extraInstructions: option(args, "instructions") }
+      : {}),
   });
   const response = delegationRpcContract.delegateMany.output.parse(
     await delegationHandlers(bb, store, mutations).delegateMany(input),
   );
-  const keyed = response.results.map((result, index) => ({ key: tasks[index]!.key, ...result }));
+  const keyed = response.results.map((result, index) => ({
+    key: tasks[index]!.key,
+    ...result,
+  }));
   if (args.flags.has("json")) return json({ results: keyed });
-  return table(["TASK", "RESULT", "THREAD"], keyed.map((result) => [result.key, result.ok ? (result.claimed ? "assigned" : "already assigned") : result.error.code, result.ok ? result.threadId ?? "-" : "-"]), "No tasks.");
+  return table(
+    ["TASK", "RESULT", "THREAD"],
+    keyed.map((result) => [
+      result.key,
+      result.ok
+        ? result.claimed
+          ? "assigned"
+          : "already assigned"
+        : result.error.code,
+      result.ok ? (result.threadId ?? "-") : "-",
+    ]),
+    "No tasks.",
+  );
+}
+
+async function runExecutionTarget(
+  bb: BbPluginApi,
+  store: TasksApiStore,
+  domain: TasksDomain,
+  argv: string[],
+  mutations: LinearMutationBridge,
+): Promise<string> {
+  const [action, ...rest] = argv;
+  if (!action || action === "--help" || action === "help")
+    return EXECUTION_TARGET_HELP;
+  const args = parseArgs(rest);
+  assertAllowed(args, action === "set" ? ["bb-project"] : []);
+  if (args.positionals.length < 1 || args.positionals.length > 25)
+    throw new CliError(`Usage: ${EXECUTION_TARGET_HELP}`);
+  if (
+    new Set(args.positionals.map((key) => key.toUpperCase())).size !==
+    args.positionals.length
+  )
+    throw new CliError("task keys must be unique");
+  const tasks = await Promise.all(
+    args.positionals.map((address) => resolveTask(domain, address)),
+  );
+  const handlers = delegationHandlers(bb, store, mutations);
+  if (action === "list") {
+    const result = await handlers.executionTargetsList({
+      taskIds: tasks.map((task) => task.id),
+    });
+    const keyed = result.results.map((item, index) => ({
+      key: tasks[index]!.key,
+      ...item,
+    }));
+    return args.flags.has("json")
+      ? json({ results: keyed })
+      : table(
+          ["TASK", "BB PROJECT", "SOURCE"],
+          keyed.map((item) => [
+            item.key,
+            item.target?.bbProjectId ?? "-",
+            item.target?.source ?? "-",
+          ]),
+          "No tasks.",
+        );
+  }
+  if (action === "set") {
+    const result = await handlers.executionTargetsSet({
+      taskIds: tasks.map((task) => task.id),
+      bbProjectId: requireOption(args, "bb-project"),
+    });
+    const keyed = result.results.map((item, index) => ({
+      key: tasks[index]!.key,
+      ...item,
+    }));
+    return args.flags.has("json")
+      ? json({ results: keyed })
+      : table(
+          ["TASK", "RESULT"],
+          keyed.map((item) => [
+            item.key,
+            item.claimed ? "set and assigned" : "set",
+          ]),
+          "No tasks.",
+        );
+  }
+  if (action === "clear") {
+    const result = await handlers.executionTargetsClear({
+      taskIds: tasks.map((task) => task.id),
+    });
+    const keyed = result.results.map((item, index) => ({
+      key: tasks[index]!.key,
+      ...item,
+    }));
+    return args.flags.has("json")
+      ? json({ results: keyed })
+      : table(
+          ["TASK", "RESULT"],
+          keyed.map((item) => [item.key, "cleared"]),
+          "No tasks.",
+        );
+  }
+  throw new CliError(`unknown execution-target subcommand: ${action}`);
 }
 
 async function runAttach(
@@ -2013,6 +2127,11 @@ export function registerTasksCli(
         usage: ASSIGN_HELP,
       },
       {
+        name: "execution-target",
+        summary: "Inspect, set, or clear task execution targets",
+        usage: EXECUTION_TARGET_HELP,
+      },
+      {
         name: "dispatch",
         summary: "Dispatch a task to a new agent thread",
         usage: DISPATCH_HELP,
@@ -2050,6 +2169,15 @@ export function registerTasksCli(
               : `${status.name} ${status.version}`;
             break;
           }
+          case "execution-target":
+            stdout = await runExecutionTarget(
+              bb,
+              store,
+              domain,
+              rest,
+              mutations,
+            );
+            break;
           case "linear": {
             const args = parseArgs(rest);
             assertAllowed(args, []);
@@ -2196,3 +2324,9 @@ export function registerTasksCli(
 }
 
 export { TASK_PRIORITIES, TASK_STATUSES };
+const EXECUTION_TARGET_HELP = `Usage:
+  bb tasks execution-target list <key-or-id>... [--json]
+  bb tasks execution-target set <key-or-id>... --bb-project <proj_id> [--json]
+  bb tasks execution-target clear <key-or-id>... [--json]
+
+Each operation accepts between 1 and 25 unique tasks.`;

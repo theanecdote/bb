@@ -18,7 +18,8 @@ export class LinearMutationError extends Error {
   constructor(
     readonly code:
       | "linear_write_failed"
-      | "linear_rate_limited" = "linear_write_failed",
+      | "linear_rate_limited"
+      | "inactive_mapping" = "linear_write_failed",
     message = "Linear rejected the task change. BB was not changed.",
     readonly retryAt?: string,
   ) {
@@ -38,7 +39,7 @@ export class LinearAttachmentError extends Error {
 
 const inactiveMappingError = () =>
   new LinearMutationError(
-    "linear_write_failed",
+    "inactive_mapping",
     "This task is a read-only historical Linear mapping. Edit the current mapped task instead.",
   );
 
@@ -180,12 +181,21 @@ export function createLinearMutationBridge(deps: {
       const persisted = deps.mappings.getSyncState();
       let viewer: { id: string };
       try {
-        viewer = persisted.apiKeyFingerprint === runtime.apiKeyFingerprint && persisted.viewerId
-          ? { id: persisted.viewerId }
-          : await runtime.client.viewer();
+        viewer =
+          persisted.apiKeyFingerprint === runtime.apiKeyFingerprint &&
+          persisted.viewerId
+            ? { id: persisted.viewerId }
+            : await runtime.client.viewer();
       } catch (error) {
-        if (error instanceof LinearApiError && error.code === "LINEAR_RATE_LIMITED")
-          throw new LinearMutationError("linear_rate_limited", error.message, error.retryAt?.toISOString());
+        if (
+          error instanceof LinearApiError &&
+          error.code === "LINEAR_RATE_LIMITED"
+        )
+          throw new LinearMutationError(
+            "linear_rate_limited",
+            error.message,
+            error.retryAt?.toISOString(),
+          );
         throw new LinearMutationError();
       }
       if (mapping.assignee?.id === viewer.id)

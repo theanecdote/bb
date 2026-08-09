@@ -309,6 +309,7 @@ export const tasksDomainErrorSchema = z
       "attachment_referenced",
       "linear_write_failed",
       "linear_rate_limited",
+      "inactive_mapping",
       "linear_project_readonly",
       "mapped_attachment_forbidden",
     ]),
@@ -759,6 +760,7 @@ export const tasksRpcContract = defineRpcContract({
               code: z.enum([
                 "linear_write_failed",
                 "linear_rate_limited",
+                "inactive_mapping",
                 "mapped_attachment_forbidden",
               ]),
               message: z.string(),

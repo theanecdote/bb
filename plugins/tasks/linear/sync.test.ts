@@ -41,9 +41,11 @@ function setup(active: LinearIssue[] = [issue()]) {
   const store = createStore(database);
   const mappings = createLinearMappingStore(database);
   const client: LinearClient = {
+    viewer: vi.fn(async () => ({ id: "viewer", name: "Viewer" })),
     viewerAssignedIssues: vi.fn(async () => ({
       viewerId: "viewer",
       viewerName: "Viewer",
+      viewerDisplayName: "Viewer Display",
       issues: active,
     })),
     projects: vi.fn(async () =>
@@ -88,7 +90,16 @@ function setup(active: LinearIssue[] = [issue()]) {
     publishProjectChanged: projectEvents,
     now: () => new Date("2026-08-08T12:00:00.000Z"),
   });
-  return { store, mappings, client, service, taskEvents, projectEvents, warn };
+  return {
+    database,
+    store,
+    mappings,
+    client,
+    service,
+    taskEvents,
+    projectEvents,
+    warn,
+  };
 }
 
 describe("Linear projection and reconciliation", () => {
@@ -480,6 +491,39 @@ describe("Linear projection and reconciliation", () => {
         code: "LINEAR_RATE_LIMITED",
         message: "Linear is rate limited. Try again later.",
       },
+    });
+  });
+
+  it("persists viewer identity and key fingerprint for status after service recreation", async () => {
+    const h = setup([]);
+    const service = createLinearSyncService({
+      client: async () => ({
+        client: h.client,
+        apiKeyFingerprint: "fingerprint-a",
+      }),
+      mappings: h.mappings,
+      store: h.store,
+    });
+    await service.sync();
+
+    expect(h.mappings.getSyncState()).toMatchObject({
+      viewerId: "viewer",
+      viewerName: "Viewer",
+      viewerDisplayName: "Viewer Display",
+      apiKeyFingerprint: "fingerprint-a",
+    });
+    const successfulAt = h.mappings.getSyncState().lastSuccessfulSyncAt;
+    const reloadedMappings = createLinearMappingStore(h.database);
+    const recreated = createLinearSyncService({
+      client: h.client,
+      mappings: reloadedMappings,
+      store: h.store,
+    });
+    expect(recreated.getStatus()).toMatchObject({
+      viewerId: "viewer",
+      viewerName: "Viewer",
+      viewerDisplayName: "Viewer Display",
+      lastSuccessfulSyncAt: successfulAt,
     });
   });
 

@@ -127,6 +127,16 @@ message agents, or inspect projects, providers, and environments.
 
 ## Spawning Threads
 
+### Tasks execution targets
+
+- `bb tasks execution-target list <key-or-id>... [--json]` shows the resolved
+  BB project and whether it comes from a task override or tracker-project link.
+- `bb tasks execution-target set <key-or-id>... --bb-project <project-id>
+[--json]` sets a task-level override. `bb tasks execution-target clear
+<key-or-id>... [--json]` removes it.
+- These commands accept 1–25 unique tasks. Delegation resolves the task
+  override first, then falls back to the tracker project's BB project link.
+
 - Use `bb thread spawn --project <project-id> --prompt "..."` to create another
   thread. Pass the intended project explicitly; the CLI does not infer it from
   context variables. Omitted execution flags use remembered project defaults;

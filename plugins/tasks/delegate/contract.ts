@@ -5,6 +5,17 @@ const ULID_PATTERN = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 
 const idSchema = z.string().regex(ULID_PATTERN, "must be a ULID");
 const threadIdSchema = z.string().startsWith("thr_");
+const taskIdsSchema = z
+  .array(idSchema)
+  .min(1)
+  .max(25)
+  .refine((ids) => new Set(ids).size === ids.length, "task IDs must be unique");
+
+const delegateManyBase = {
+  invocationId: z.string().min(1).max(100),
+  taskIds: taskIdsSchema,
+  bbProjectId: z.string().startsWith("proj_").optional(),
+};
 
 export const delegationRpcContract = defineRpcContract({
   delegate: {
@@ -20,21 +31,32 @@ export const delegationRpcContract = defineRpcContract({
   delegateMany: {
     input: z
       .object({
-        invocationId: z.string().min(1).max(100),
-        taskIds: z
-          .array(idSchema)
-          .min(1)
-          .max(25)
-          .refine(
-            (ids) => new Set(ids).size === ids.length,
-            "task IDs must be unique",
-          ),
-        presetId: idSchema.optional(),
-        bbProjectId: z.string().startsWith("proj_").optional(),
+        ...delegateManyBase,
         start: z.boolean(),
+        presetId: idSchema.optional(),
         extraInstructions: z.string().max(8_000).optional(),
       })
-      .strict(),
+      .strict()
+      .superRefine((input, context) => {
+        if (input.start && !input.presetId)
+          context.addIssue({
+            code: "custom",
+            path: ["presetId"],
+            message: "presetId is required when start is true",
+          });
+        if (!input.start && input.presetId !== undefined)
+          context.addIssue({
+            code: "custom",
+            path: ["presetId"],
+            message: "presetId is not allowed when start is false",
+          });
+        if (!input.start && input.extraInstructions !== undefined)
+          context.addIssue({
+            code: "custom",
+            path: ["extraInstructions"],
+            message: "extraInstructions is not allowed when start is false",
+          });
+      }),
     output: z
       .object({
         results: z.array(
@@ -72,6 +94,47 @@ export const delegationRpcContract = defineRpcContract({
           ]),
         ),
       })
+      .strict(),
+  },
+  executionTargetsList: {
+    input: z.object({ taskIds: taskIdsSchema }).strict(),
+    output: z
+      .object({
+        results: z.array(
+          z
+            .object({
+              taskId: idSchema,
+              target: z
+                .object({
+                  bbProjectId: z.string().startsWith("proj_"),
+                  source: z.enum(["task", "tracker_project"]),
+                })
+                .nullable(),
+            })
+            .strict(),
+        ),
+      })
+      .strict(),
+  },
+  executionTargetsSet: {
+    input: z
+      .object({
+        taskIds: taskIdsSchema,
+        bbProjectId: z.string().startsWith("proj_"),
+      })
+      .strict(),
+    output: z
+      .object({
+        results: z.array(
+          z.object({ taskId: idSchema, claimed: z.boolean() }).strict(),
+        ),
+      })
+      .strict(),
+  },
+  executionTargetsClear: {
+    input: z.object({ taskIds: taskIdsSchema }).strict(),
+    output: z
+      .object({ results: z.array(z.object({ taskId: idSchema }).strict()) })
       .strict(),
   },
   // Plugin RPC names cannot contain dots, so this is the wire spelling of
