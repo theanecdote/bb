@@ -127,7 +127,7 @@ describe("delegateMany", () => {
     ).toThrow(/required/);
   });
 
-  it("lists, sets, and clears validated execution targets", async () => {
+  it("lists, sets, and removes validated execution targets", async () => {
     const claimTask = vi.fn(async () => ({
       claimed: true,
       viewerId: "viewer",
@@ -161,12 +161,7 @@ describe("delegateMany", () => {
     expect(
       await h.harness.callRpc("executionTargetsList", { taskIds: [taskId] }),
     ).toEqual({
-      results: [
-        {
-          taskId,
-          target: { bbProjectId: "proj_default", source: "tracker_project" },
-        },
-      ],
+      results: [{ taskId, target: null }],
     });
     expect(claimTask).toHaveBeenCalledTimes(1);
     expect(

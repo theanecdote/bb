@@ -151,6 +151,7 @@ export function createStore(
           {
             task_id: string;
             override_project_id: string | null;
+            target_suppressed: number | null;
             linear_project_id: string | null;
             fallback_project_id: string | null;
           }
@@ -158,11 +159,13 @@ export function createStore(
           `
           SELECT t.id AS task_id,
                  et.bb_project_id AS override_project_id,
+                 ets.task_id IS NOT NULL AS target_suppressed,
                  lpet.bb_project_id AS linear_project_id,
                  p.linked_bb_project_id AS fallback_project_id
           FROM tasks t
           JOIN projects p ON p.id = t.project_id
           LEFT JOIN task_execution_targets et ON et.task_id = t.id
+          LEFT JOIN task_execution_target_suppressions ets ON ets.task_id = t.id
           LEFT JOIN linear_issue_tasks lit ON lit.task_id = t.id
           LEFT JOIN linear_project_execution_targets lpet
             ON lpet.linear_project_id = lit.linear_project_id
@@ -175,30 +178,45 @@ export function createStore(
           row.task_id,
           row.override_project_id
             ? { bbProjectId: row.override_project_id, source: "task" }
-            : row.linear_project_id
-              ? {
-                  bbProjectId: row.linear_project_id,
-                  source: "linear_project",
-                }
-              : row.fallback_project_id
+            : row.target_suppressed
+              ? null
+              : row.linear_project_id
                 ? {
-                    bbProjectId: row.fallback_project_id,
-                    source: "tracker_project",
+                    bbProjectId: row.linear_project_id,
+                    source: "linear_project",
                   }
-                : null,
+                : row.fallback_project_id
+                  ? {
+                      bbProjectId: row.fallback_project_id,
+                      source: "tracker_project",
+                    }
+                  : null,
         );
       }
       return result;
     },
     setExecutionTarget(taskId, bbProjectId) {
-      if (bbProjectId === null) {
+      const now = new Date().toISOString();
+      database.transaction(() => {
+        if (bbProjectId === null) {
+          database
+            .prepare<
+              [string]
+            >("DELETE FROM task_execution_targets WHERE task_id = ?")
+            .run(taskId);
+          database
+            .prepare<[string, string]>(
+              `INSERT INTO task_execution_target_suppressions (task_id, created_at)
+               VALUES (?, ?) ON CONFLICT(task_id) DO NOTHING`,
+            )
+            .run(taskId, now);
+          return;
+        }
         database
           .prepare<
             [string]
-          >("DELETE FROM task_execution_targets WHERE task_id = ?")
+          >("DELETE FROM task_execution_target_suppressions WHERE task_id = ?")
           .run(taskId);
-      } else {
-        const now = new Date().toISOString();
         database
           .prepare<[string, string, string, string]>(
             `INSERT INTO task_execution_targets
@@ -206,7 +224,7 @@ export function createStore(
           ON CONFLICT(task_id) DO UPDATE SET bb_project_id=excluded.bb_project_id, updated_at=excluded.updated_at`,
           )
           .run(taskId, bbProjectId, now, now);
-      }
+      })();
     },
     getDelegationInvocation(invocationId) {
       return database

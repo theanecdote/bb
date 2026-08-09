@@ -102,6 +102,7 @@ function ExecutionTargetControl({
     try {
       if (clear) {
         await rpc.call("executionTargetsClear", { taskIds: [task.id] });
+        onResult("Execution target removed");
       } else if (selected) {
         const response = await rpc.call("executionTargetsSet", {
           taskIds: [task.id],
@@ -136,7 +137,7 @@ function ExecutionTargetControl({
       <p className="mt-1 text-muted-foreground">
         {target
           ? `${targetName ?? target.bbProjectId} — ${targetSourceLabel}`
-          : "No task override, matched Linear project, or tracker-project fallback"}
+          : "No execution target"}
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <select
@@ -161,14 +162,14 @@ function ExecutionTargetControl({
         >
           Set override
         </Button>
-        {target?.source === "task" ? (
+        {target ? (
           <Button
             size="sm"
             variant="outline"
             disabled={busy}
             onClick={() => void mutate(true)}
           >
-            Clear override
+            Remove target
           </Button>
         ) : null}
       </div>

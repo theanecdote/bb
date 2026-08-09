@@ -796,7 +796,7 @@ describe("bb tasks CLI", () => {
           await harness.runCli(["execution-target", "list", "TGT-1", "--json"]),
         ),
       ).results[0].target,
-    ).toEqual({ bbProjectId: "proj_fallback", source: "tracker_project" });
+    ).toBeNull();
     expect(
       JSON.parse(
         stdout(
@@ -883,7 +883,7 @@ describe("bb tasks CLI", () => {
           await harness.runCli(["execution-target", "list", "TGT-1", "--json"]),
         ),
       ).results[0].target,
-    ).toEqual({ bbProjectId: "proj_linear", source: "linear_project" });
+    ).toBeNull();
 
     await harness.dispose();
   });

@@ -800,7 +800,7 @@ describe("tasks app shell", () => {
     expect(
       await slot.findByText("Override workspace — task override"),
     ).toBeTruthy();
-    expect(slot.getByRole("button", { name: "Clear override" })).toBeTruthy();
+    expect(slot.getByRole("button", { name: "Remove target" })).toBeTruthy();
     slot.lifecycle.unmount();
 
     const fallbackTask = {
@@ -818,7 +818,7 @@ describe("tasks app shell", () => {
     expect(
       await slot.findByText("Tracker workspace — tracker-project fallback"),
     ).toBeTruthy();
-    expect(slot.queryByRole("button", { name: "Clear override" })).toBeNull();
+    expect(slot.getByRole("button", { name: "Remove target" })).toBeTruthy();
     slot.lifecycle.unmount();
 
     const linearTask = {
@@ -836,11 +836,11 @@ describe("tasks app shell", () => {
     expect(
       await slot.findByText("Linear workspace — matched Linear project"),
     ).toBeTruthy();
-    expect(slot.queryByRole("button", { name: "Clear override" })).toBeNull();
+    expect(slot.getByRole("button", { name: "Remove target" })).toBeTruthy();
     slot.lifecycle.unmount();
   });
 
-  it("clears a task override and renders the fallback after task invalidation", async () => {
+  it("removes an execution target without restoring an automatic fallback", async () => {
     const bbProject = { id: "bb-project-1", name: "Tasks workspace" };
     const baseTask = {
       ...pagerTask("TSK-4", "todo", 1),
@@ -876,25 +876,18 @@ describe("tasks app shell", () => {
         }),
       },
     );
-    fireEvent.click(
-      await slot.findByRole("button", { name: "Clear override" }),
-    );
+    fireEvent.click(await slot.findByRole("button", { name: "Remove target" }));
     await waitFor(() =>
       expect(clear).toHaveBeenCalledWith({ taskIds: [baseTask.id] }),
     );
 
     currentTask = {
       ...baseTask,
-      executionTarget: {
-        bbProjectId: bbProject.id,
-        source: "tracker_project" as const,
-      },
+      executionTarget: null,
     };
     await slot.emitRealtime("tasks:changed", { taskId: baseTask.id });
-    expect(
-      await slot.findByText("Tasks workspace — tracker-project fallback"),
-    ).toBeTruthy();
-    expect(slot.queryByRole("button", { name: "Clear override" })).toBeNull();
+    expect(await slot.findByText("No execution target")).toBeTruthy();
+    expect(slot.queryByRole("button", { name: "Remove target" })).toBeNull();
   });
 
   it("confirms detail ownership and reports set success and typed failures", async () => {
@@ -993,7 +986,7 @@ describe("tasks app shell", () => {
       await slot.findByText("Could not set execution target"),
     ).toBeTruthy();
 
-    fireEvent.click(slot.getByRole("button", { name: "Clear override" }));
+    fireEvent.click(slot.getByRole("button", { name: "Remove target" }));
     expect(
       await slot.findByText("Could not clear execution target"),
     ).toBeTruthy();
