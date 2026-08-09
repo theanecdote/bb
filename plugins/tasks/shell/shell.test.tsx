@@ -199,13 +199,20 @@ describe("tasks app shell", () => {
         rpc: seededRpc({
           listLinearProjects: () => ({
             projects: [
-              { id: "linear-project-1", name: "Core platform", issueCount: 7 },
+              {
+                id: "linear-project-1",
+                name: "Core platform",
+                icon: "Ship",
+                color: "#5e6ad2",
+                issueCount: 7,
+              },
             ],
             withoutProjectCount: 2,
           }),
         }),
       },
     );
+    expect(await slot.findByText("🚢")).toBeDefined();
     fireEvent.click(await slot.findByRole("button", { name: /Core platform/ }));
     expect(slot.navigateCalls).toContainEqual({
       method: "toPluginPanel",

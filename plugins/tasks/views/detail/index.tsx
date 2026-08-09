@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { SmilePlusIcon } from "@hugeicons/core-free-icons";
-import type { PluginTransport, Task } from "../../shared/contract.js";
+import type {
+  LinearBlockingRelation,
+  PluginTransport,
+  Task,
+} from "../../shared/contract.js";
 import { useBbNavigate } from "@bb/plugin-sdk/app";
 import {
   listAllTasks,
@@ -37,6 +41,79 @@ const DESCRIPTION_SAVE_DELAY_MS = 800;
 const LINEAR_DESCRIPTION_SAVE_DELAY_MS = 10_000;
 /** Poll cadence for PR state while any attached PR is still open or draft. */
 const ACTIVE_PULL_REQUEST_REFRESH_MS = 60_000;
+
+function LinearRelations({
+  relations,
+  onOpenTask,
+}: {
+  relations: LinearBlockingRelation[];
+  onOpenTask: (taskKey: string) => void;
+}) {
+  if (relations.length === 0) return null;
+  const groups = [
+    {
+      direction: "blocked_by" as const,
+      label: "Blocked by",
+      items: relations.filter((item) => item.direction === "blocked_by"),
+    },
+    {
+      direction: "blocks" as const,
+      label: "Blocks",
+      items: relations.filter((item) => item.direction === "blocks"),
+    },
+  ].filter((group) => group.items.length > 0);
+
+  return (
+    <div className="mb-4 space-y-2 border-y border-border-hairline py-3">
+      {groups.map((group) => (
+        <div
+          key={group.direction}
+          className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-2 text-xs"
+        >
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <Icon name="Workflow" className="size-3.5" />
+            {group.label}
+          </span>
+          <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
+            {group.items.map((relation) => {
+              const content = (
+                <>
+                  <span className="font-medium">{relation.identifier}</span>
+                  <span className="min-w-0 truncate text-muted-foreground">
+                    {relation.title}
+                  </span>
+                </>
+              );
+              return relation.taskKey ? (
+                <button
+                  key={`${relation.direction}:${relation.relatedLinearIssueId}`}
+                  type="button"
+                  title={`${relation.identifier} ${relation.title}`}
+                  className="flex max-w-full items-center gap-1.5 rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  onClick={() => onOpenTask(relation.taskKey!)}
+                >
+                  {content}
+                </button>
+              ) : (
+                <a
+                  key={`${relation.direction}:${relation.relatedLinearIssueId}`}
+                  href={relation.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`${relation.identifier} ${relation.title}`}
+                  className="flex max-w-full items-center gap-1.5 rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  {content}
+                  <Icon name="ExternalLink" className="size-3 shrink-0" />
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function SubTaskDonut({
   subtasks,
@@ -249,6 +326,18 @@ function TaskDetail({
     ["projects:changed"],
     [task.projectId],
   );
+  const linearRelations = useTasksQuery(
+    async (query) =>
+      task.linearMapped
+        ? (
+            await query.call("listLinearBlockingRelations", {
+              taskId: task.id,
+            })
+          ).relations
+        : [],
+    ["tasks:changed", "linear:changed"],
+    [task.id, task.linearMapped],
+  );
   const attachments = useTasksQuery(
     async (query) =>
       (await query.call("listAttachments", { taskId: task.id })).attachments,
@@ -424,6 +513,11 @@ function TaskDetail({
               </a>
             </div>
           ) : null}
+
+          <LinearRelations
+            relations={linearRelations.data ?? []}
+            onOpenTask={(taskKey) => navigation.go({ kind: "task", taskKey })}
+          />
 
           <InlineProperties
             task={task}

@@ -57,11 +57,16 @@ function setup() {
     updatedAt: "new",
     archivedAt: null,
     assignee: { id: "viewer" },
+    project: null,
+    labelIds: [],
     team: { id: "team", key: "PER", name: "People" },
     state: { id: "review-a", name: "In Review", type: "started", position: 5 },
   };
   const client: LinearClient = {
     viewerAssignedIssues: vi.fn(),
+    projects: vi.fn(),
+    issueLabels: vi.fn(),
+    blockingRelationsByIssueIds: vi.fn(),
     issuesByIds: vi.fn(),
     teamStates: vi.fn(async () => [
       { id: "review-b", name: "Started", type: "started", position: 1 },

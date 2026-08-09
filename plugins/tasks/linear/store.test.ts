@@ -52,9 +52,23 @@ describe("Linear mapping store", () => {
       expect(mappings.getActiveIssueMapping("issue-1")?.taskId).toBe(task.id);
       expect(mappings.isMappedProject(mapped.id)).toBe(true);
       expect(mappings.isMappedProject(unmapped.id)).toBe(false);
+      mappings.replaceLinearProjects([
+        {
+          id: "linear-project-1",
+          name: "Core platform",
+          icon: "Ship",
+          color: "#5e6ad2",
+        },
+      ]);
       expect(mappings.listLinearProjects()).toEqual({
         projects: [
-          { id: "linear-project-1", name: "Core platform", issueCount: 1 },
+          {
+            id: "linear-project-1",
+            name: "Core platform",
+            icon: "Ship",
+            color: "#5e6ad2",
+            issueCount: 1,
+          },
         ],
         withoutProjectCount: 0,
       });

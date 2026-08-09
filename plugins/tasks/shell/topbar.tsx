@@ -13,6 +13,7 @@ import {
   TooltipTrigger,
 } from "@bb/shared-ui/tooltip";
 import { useTasksRefresh } from "./refresh.js";
+import { LinearProjectMark } from "./linear-project-mark.js";
 
 /** Accessible name + tooltip for the header refresh control. */
 export const REFRESH_TASKS_LABEL = "Refresh tasks";
@@ -256,18 +257,24 @@ export function TasksTopbar({
       case "linear-project": {
         const linearProject =
           route.linearProjectId === null
-            ? { name: "No project" }
+            ? undefined
             : linearProjects?.projects.find(
                 (candidate) => candidate.id === route.linearProjectId,
               );
         return (
           <span className="flex min-w-0 items-center gap-2">
-            <Icon
-              name="Folder"
-              className="size-3.5 shrink-0 text-muted-foreground"
-            />
+            {route.linearProjectId === null || !linearProject ? (
+              <Icon
+                name="Folder"
+                className="size-3.5 shrink-0 text-muted-foreground"
+              />
+            ) : (
+              <LinearProjectMark project={linearProject} />
+            )}
             <span className="truncate font-semibold">
-              {linearProject?.name ?? "Linear project"}
+              {route.linearProjectId === null
+                ? "No project"
+                : (linearProject?.name ?? "Linear project")}
             </span>
           </span>
         );

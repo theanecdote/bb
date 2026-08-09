@@ -221,23 +221,29 @@ describe("bb tasks CLI", () => {
 
   it("reports Linear status and sync in human and JSON forms without accepting or exposing keys", async () => {
     const secret = "lin_api_do-not-print";
-    const fetch = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            data: {
-              viewer: {
-                id: "viewer-1",
-                name: "Ada",
-                assignedIssues: {
-                  nodes: [],
-                  pageInfo: { hasNextPage: false, endCursor: null },
-                },
-              },
-            },
-          }),
-        ),
-    );
+    const fetch = vi.fn(async (_url, init) => {
+      const operationName = JSON.parse(String(init?.body)).operationName;
+      const connection = {
+        nodes: [],
+        pageInfo: { hasNextPage: false, endCursor: null },
+      };
+      return new Response(
+        JSON.stringify({
+          data:
+            operationName === "ViewerAssignedIssues"
+              ? {
+                  viewer: {
+                    id: "viewer-1",
+                    name: "Ada",
+                    assignedIssues: connection,
+                  },
+                }
+              : operationName === "Projects"
+                ? { projects: connection }
+                : { issueLabels: connection },
+        }),
+      );
+    });
     vi.stubGlobal("fetch", fetch);
     const { bb, harness } = createFakePluginHost({
       pluginId: "tasks",

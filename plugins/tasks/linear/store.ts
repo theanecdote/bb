@@ -25,7 +25,38 @@ export interface LinearIssueMapping {
 export interface LinearProjectSummary {
   id: string;
   name: string;
+  icon: string | null;
+  color: string;
   issueCount: number;
+}
+
+export interface LinearProjectCatalogEntry {
+  id: string;
+  name: string;
+  icon: string | null;
+  color: string;
+}
+
+export interface LinearLabelCatalogEntry {
+  id: string;
+  name: string;
+  color: string;
+  teamId: string | null;
+}
+
+export interface LinearLabelMapping {
+  linearLabelId: string;
+  projectId: string;
+  labelId: string;
+}
+
+export interface LinearBlockingRelation {
+  direction: "blocks" | "blocked_by";
+  relatedLinearIssueId: string;
+  identifier: string;
+  title: string;
+  url: string;
+  taskKey: string | null;
 }
 
 export interface LinearSyncState {
@@ -62,8 +93,39 @@ interface IssueRow {
 
 interface ProjectSummaryRow {
   linear_project_id: string;
-  linear_project_name: string;
+  name: string;
+  icon: string | null;
+  color: string;
   issue_count: number;
+}
+
+interface ProjectCatalogRow {
+  linear_project_id: string;
+  name: string;
+  icon: string | null;
+  color: string;
+}
+
+interface LabelCatalogRow {
+  linear_label_id: string;
+  name: string;
+  color: string;
+  linear_team_id: string | null;
+}
+
+interface LabelMappingRow {
+  linear_label_id: string;
+  project_id: string;
+  label_id: string;
+}
+
+interface BlockingRelationRow {
+  direction: LinearBlockingRelation["direction"];
+  related_linear_issue_id: string;
+  related_identifier: string;
+  related_title: string;
+  related_url: string;
+  task_key: string | null;
 }
 
 interface SyncRow {
@@ -100,6 +162,9 @@ export function createLinearMappingStore(db: PluginDatabase) {
   );
   const getTeamByProject = db.prepare<[string], TeamRow>(
     "SELECT * FROM linear_team_projects WHERE project_id = ?",
+  );
+  const listTeams = db.prepare<[], TeamRow>(
+    "SELECT * FROM linear_team_projects ORDER BY linear_team_id",
   );
   const upsertTeam = db.prepare<[string, string, string, string]>(`
     INSERT INTO linear_team_projects (linear_team_id, project_id, team_key, team_name)
@@ -158,13 +223,90 @@ export function createLinearMappingStore(db: PluginDatabase) {
     "SELECT * FROM linear_issue_tasks WHERE active = 1 ORDER BY linear_issue_id",
   );
   const listProjects = db.prepare<[], ProjectSummaryRow>(`
-    SELECT linear_project_id, MAX(linear_project_name) AS linear_project_name,
-      COUNT(*) AS issue_count
-    FROM linear_issue_tasks
-    WHERE active = 1 AND linear_project_id IS NOT NULL
-      AND linear_project_name IS NOT NULL
-    GROUP BY linear_project_id
-    ORDER BY linear_project_name COLLATE NOCASE, linear_project_id
+    SELECT p.linear_project_id, p.name, p.icon, p.color,
+      COUNT(i.task_id) AS issue_count
+    FROM linear_projects p
+    LEFT JOIN linear_issue_tasks i
+      ON i.linear_project_id = p.linear_project_id AND i.active = 1
+    GROUP BY p.linear_project_id, p.name, p.icon, p.color
+    ORDER BY p.name COLLATE NOCASE, p.linear_project_id
+  `);
+  const deleteProjects = db.prepare("DELETE FROM linear_projects");
+  const listStoredProjects = db.prepare<[], ProjectCatalogRow>(`
+    SELECT linear_project_id, name, icon, color
+    FROM linear_projects ORDER BY linear_project_id
+  `);
+  const insertProject = db.prepare<[string, string, string | null, string]>(`
+    INSERT INTO linear_projects (linear_project_id, name, icon, color)
+    VALUES (?, ?, ?, ?)
+  `);
+  const deactivateLabels = db.prepare("UPDATE linear_labels SET active = 0");
+  const upsertLabelCatalog = db.prepare<
+    [string, string, string, string | null]
+  >(`
+    INSERT INTO linear_labels (
+      linear_label_id, name, color, linear_team_id, active
+    ) VALUES (?, ?, ?, ?, 1)
+    ON CONFLICT(linear_label_id) DO UPDATE SET
+      name = excluded.name,
+      color = excluded.color,
+      linear_team_id = excluded.linear_team_id,
+      active = 1
+  `);
+  const listLabelsForTeam = db.prepare<[string], LabelCatalogRow>(`
+    SELECT linear_label_id, name, color, linear_team_id
+    FROM linear_labels
+    WHERE active = 1 AND (linear_team_id IS NULL OR linear_team_id = ?)
+    ORDER BY name COLLATE NOCASE, linear_label_id
+  `);
+  const getLabelMapping = db.prepare<[string, string], LabelMappingRow>(`
+    SELECT linear_label_id, project_id, label_id
+    FROM linear_label_mappings
+    WHERE linear_label_id = ? AND project_id = ?
+  `);
+  const listLabelMappings = db.prepare<[string], LabelMappingRow>(`
+    SELECT linear_label_id, project_id, label_id
+    FROM linear_label_mappings
+    WHERE project_id = ?
+    ORDER BY linear_label_id
+  `);
+  const upsertLabelMapping = db.prepare<[string, string, string]>(`
+    INSERT INTO linear_label_mappings (linear_label_id, project_id, label_id)
+    VALUES (?, ?, ?)
+    ON CONFLICT(linear_label_id, project_id) DO UPDATE SET
+      label_id = excluded.label_id
+  `);
+  const deleteRelations = db.prepare<[string]>(
+    "DELETE FROM linear_blocking_relations WHERE linear_issue_id = ?",
+  );
+  const listStoredRelations = db.prepare<[string], BlockingRelationRow>(`
+    SELECT direction, related_linear_issue_id, related_identifier,
+      related_title, related_url, NULL AS task_key
+    FROM linear_blocking_relations
+    WHERE linear_issue_id = ?
+    ORDER BY direction, related_linear_issue_id
+  `);
+  const insertRelation = db.prepare<
+    [string, string, string, string, string, string]
+  >(`
+    INSERT INTO linear_blocking_relations (
+      linear_issue_id, direction, related_linear_issue_id,
+      related_identifier, related_title, related_url
+    ) VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const listRelationsByTask = db.prepare<[string], BlockingRelationRow>(`
+    SELECT r.direction, r.related_linear_issue_id, r.related_identifier,
+      r.related_title, r.related_url,
+      CASE WHEN related.active = 1 THEN p.prefix || '-' || t.number ELSE NULL END AS task_key
+    FROM linear_issue_tasks own
+    JOIN linear_blocking_relations r
+      ON r.linear_issue_id = own.linear_issue_id
+    LEFT JOIN linear_issue_tasks related
+      ON related.linear_issue_id = r.related_linear_issue_id AND related.active = 1
+    LEFT JOIN tasks t ON t.id = related.task_id
+    LEFT JOIN projects p ON p.id = t.project_id
+    WHERE own.task_id = ?
+    ORDER BY r.direction, r.related_identifier
   `);
   const countWithoutProject = db.prepare<[], { issue_count: number }>(`
     SELECT COUNT(*) AS issue_count
@@ -203,6 +345,9 @@ export function createLinearMappingStore(db: PluginDatabase) {
     getTeamMappingByProject(projectId: string) {
       const row = getTeamByProject.get(projectId);
       return row ? teamFromRow(row) : undefined;
+    },
+    listTeamMappings() {
+      return listTeams.all().map(teamFromRow);
     },
     upsertTeamMapping(mapping: LinearTeamMapping) {
       upsertTeam.run(
@@ -260,11 +405,110 @@ export function createLinearMappingStore(db: PluginDatabase) {
     listActiveIssueMappings() {
       return listActive.all().map(issueFromRow);
     },
+    replaceLinearProjects(projects: readonly LinearProjectCatalogEntry[]) {
+      const current = listStoredProjects.all().map((row) => ({
+        id: row.linear_project_id,
+        name: row.name,
+        icon: row.icon,
+        color: row.color,
+      }));
+      const next = [...projects].sort((left, right) =>
+        left.id.localeCompare(right.id),
+      );
+      if (JSON.stringify(current) === JSON.stringify(next)) return false;
+      deleteProjects.run();
+      for (const project of next)
+        insertProject.run(
+          project.id,
+          project.name,
+          project.icon,
+          project.color,
+        );
+      return true;
+    },
+    replaceLinearLabels(labels: readonly LinearLabelCatalogEntry[]) {
+      deactivateLabels.run();
+      for (const label of labels)
+        upsertLabelCatalog.run(label.id, label.name, label.color, label.teamId);
+    },
+    listLinearLabelsForTeam(linearTeamId: string) {
+      return listLabelsForTeam.all(linearTeamId).map((row) => ({
+        id: row.linear_label_id,
+        name: row.name,
+        color: row.color,
+        teamId: row.linear_team_id,
+      }));
+    },
+    getLinearLabelMapping(linearLabelId: string, projectId: string) {
+      const row = getLabelMapping.get(linearLabelId, projectId);
+      return row
+        ? {
+            linearLabelId: row.linear_label_id,
+            projectId: row.project_id,
+            labelId: row.label_id,
+          }
+        : undefined;
+    },
+    listLinearLabelMappings(projectId: string) {
+      return listLabelMappings.all(projectId).map((row) => ({
+        linearLabelId: row.linear_label_id,
+        projectId: row.project_id,
+        labelId: row.label_id,
+      }));
+    },
+    upsertLinearLabelMapping(mapping: LinearLabelMapping) {
+      upsertLabelMapping.run(
+        mapping.linearLabelId,
+        mapping.projectId,
+        mapping.labelId,
+      );
+    },
+    replaceBlockingRelations(
+      linearIssueId: string,
+      relations: readonly Omit<LinearBlockingRelation, "taskKey">[],
+    ) {
+      const current = listStoredRelations.all(linearIssueId).map((row) => ({
+        direction: row.direction,
+        relatedLinearIssueId: row.related_linear_issue_id,
+        identifier: row.related_identifier,
+        title: row.related_title,
+        url: row.related_url,
+      }));
+      const next = [...relations].sort(
+        (left, right) =>
+          left.direction.localeCompare(right.direction) ||
+          left.relatedLinearIssueId.localeCompare(right.relatedLinearIssueId),
+      );
+      if (JSON.stringify(current) === JSON.stringify(next)) return false;
+      deleteRelations.run(linearIssueId);
+      for (const relation of next)
+        insertRelation.run(
+          linearIssueId,
+          relation.direction,
+          relation.relatedLinearIssueId,
+          relation.identifier,
+          relation.title,
+          relation.url,
+        );
+      return true;
+    },
+    listBlockingRelationsByTask(taskId: string): LinearBlockingRelation[] {
+      return listRelationsByTask.all(taskId).map((row) => ({
+        direction: row.direction,
+        relatedLinearIssueId: row.related_linear_issue_id,
+        identifier: row.related_identifier,
+        title: row.related_title,
+        url: row.related_url,
+        taskKey: row.task_key,
+      }));
+    },
     listLinearProjects() {
       return {
         projects: listProjects.all().map((row) => ({
           id: row.linear_project_id,
-          name: row.linear_project_name,
+          name: row.name,
+          icon: row.icon,
+          color: row.color,
           issueCount: row.issue_count,
         })),
         withoutProjectCount: countWithoutProject.get()?.issue_count ?? 0,
