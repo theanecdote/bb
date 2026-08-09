@@ -1,7 +1,7 @@
 import { createFakePluginHost } from "@bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "../api/index.js";
-import { DEFAULT_COLOR } from "../views/manage/shared.js";
+import { DEFAULT_COLOR } from "../shared/project-metadata.js";
 import { createLinearMappingStore } from "./store.js";
 import { createLinearSyncService } from "./sync.js";
 import { LinearApiError, LinearRequestCanceled } from "./client.js";

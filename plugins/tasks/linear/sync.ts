@@ -3,7 +3,7 @@ import type { TaskPriority, TaskStatus } from "../db/types.js";
 import {
   DEFAULT_COLOR,
   PROJECT_PREFIX_PATTERN,
-} from "../views/manage/shared.js";
+} from "../shared/project-metadata.js";
 import type { LinearMappingStore } from "./store.js";
 import type { LinearClient, LinearIssue } from "./types.js";
 import { LinearRequestCanceled } from "./client.js";
