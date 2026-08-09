@@ -11,6 +11,11 @@ export interface LinearWorkflowState {
   position: number;
 }
 
+export interface LinearProjectRef {
+  id: string;
+  name: string;
+}
+
 export interface LinearIssue {
   id: string;
   identifier: string;
@@ -22,6 +27,7 @@ export interface LinearIssue {
   updatedAt: string;
   archivedAt: string | null;
   assignee: { id: string } | null;
+  project: LinearProjectRef | null;
   team: LinearTeam;
   state: LinearWorkflowState;
 }
@@ -42,8 +48,22 @@ export interface LinearIssueUpdate {
 
 export interface LinearClient {
   viewerAssignedIssues(signal?: AbortSignal): Promise<LinearAssignedSnapshot>;
-  issuesByIds(ids: readonly string[], signal?: AbortSignal): Promise<LinearIssue[]>;
-  teamStates(teamId: string, signal?: AbortSignal): Promise<LinearWorkflowState[]>;
-  updateIssue(id: string, input: LinearIssueUpdate, signal?: AbortSignal): Promise<LinearIssue>;
-  createComment(issueId: string, body: string, signal?: AbortSignal): Promise<{ id: string }>;
+  issuesByIds(
+    ids: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<LinearIssue[]>;
+  teamStates(
+    teamId: string,
+    signal?: AbortSignal,
+  ): Promise<LinearWorkflowState[]>;
+  updateIssue(
+    id: string,
+    input: LinearIssueUpdate,
+    signal?: AbortSignal,
+  ): Promise<LinearIssue>;
+  createComment(
+    issueId: string,
+    body: string,
+    signal?: AbortSignal,
+  ): Promise<{ id: string }>;
 }

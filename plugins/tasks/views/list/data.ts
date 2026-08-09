@@ -24,6 +24,7 @@ export interface ListTaskFilters {
  */
 export function useListTasks(
   projectId: string | null,
+  linearProjectId: string | null | undefined,
   activeOnly: boolean,
   filters: ListTaskFilters,
 ) {
@@ -31,6 +32,7 @@ export function useListTasks(
     async (rpc) =>
       listAllTasks(rpc, {
         ...(projectId === null ? {} : { projectId }),
+        ...(linearProjectId !== undefined ? { linearProjectId } : {}),
         ...(filters.statuses.length > 0
           ? { statuses: [...filters.statuses] }
           : {}),
@@ -46,6 +48,7 @@ export function useListTasks(
     ["tasks:changed", "threads:changed"],
     [
       projectId,
+      linearProjectId === undefined ? "all" : (linearProjectId ?? "unassigned"),
       activeOnly,
       filters.statuses.join(),
       filters.priorities.join(),

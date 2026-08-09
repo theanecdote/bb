@@ -17,7 +17,15 @@ export interface LinearIssueMapping {
   url: string;
   linearStateId: string;
   linearUpdatedAt: string;
+  linearProjectId: string | null;
+  linearProjectName: string | null;
   active: boolean;
+}
+
+export interface LinearProjectSummary {
+  id: string;
+  name: string;
+  issueCount: number;
 }
 
 export interface LinearSyncState {
@@ -47,7 +55,15 @@ interface IssueRow {
   url: string;
   linear_state_id: string;
   linear_updated_at: string;
+  linear_project_id: string | null;
+  linear_project_name: string | null;
   active: number;
+}
+
+interface ProjectSummaryRow {
+  linear_project_id: string;
+  linear_project_name: string;
+  issue_count: number;
 }
 
 interface SyncRow {
@@ -73,6 +89,8 @@ const issueFromRow = (row: IssueRow): LinearIssueMapping => ({
   url: row.url,
   linearStateId: row.linear_state_id,
   linearUpdatedAt: row.linear_updated_at,
+  linearProjectId: row.linear_project_id,
+  linearProjectName: row.linear_project_name,
   active: row.active === 1,
 });
 
@@ -104,12 +122,24 @@ export function createLinearMappingStore(db: PluginDatabase) {
     LIMIT 1
   `);
   const upsertIssue = db.prepare<
-    [string, string, string, string, string, string, string, number]
+    [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string | null,
+      string | null,
+      number,
+    ]
   >(`
     INSERT INTO linear_issue_tasks (
       linear_issue_id, task_id, linear_team_id, identifier, url,
-      linear_state_id, linear_updated_at, active
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      linear_state_id, linear_updated_at, linear_project_id,
+      linear_project_name, active
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(task_id) DO UPDATE SET
       linear_issue_id = excluded.linear_issue_id,
       linear_team_id = excluded.linear_team_id,
@@ -117,6 +147,8 @@ export function createLinearMappingStore(db: PluginDatabase) {
       url = excluded.url,
       linear_state_id = excluded.linear_state_id,
       linear_updated_at = excluded.linear_updated_at,
+      linear_project_id = excluded.linear_project_id,
+      linear_project_name = excluded.linear_project_name,
       active = excluded.active
   `);
   const setActiveByTask = db.prepare<[number, string]>(
@@ -125,10 +157,32 @@ export function createLinearMappingStore(db: PluginDatabase) {
   const listActive = db.prepare<[], IssueRow>(
     "SELECT * FROM linear_issue_tasks WHERE active = 1 ORDER BY linear_issue_id",
   );
+  const listProjects = db.prepare<[], ProjectSummaryRow>(`
+    SELECT linear_project_id, MAX(linear_project_name) AS linear_project_name,
+      COUNT(*) AS issue_count
+    FROM linear_issue_tasks
+    WHERE active = 1 AND linear_project_id IS NOT NULL
+      AND linear_project_name IS NOT NULL
+    GROUP BY linear_project_id
+    ORDER BY linear_project_name COLLATE NOCASE, linear_project_id
+  `);
+  const countWithoutProject = db.prepare<[], { issue_count: number }>(`
+    SELECT COUNT(*) AS issue_count
+    FROM linear_issue_tasks
+    WHERE active = 1 AND linear_project_id IS NULL
+  `);
   const getSync = db.prepare<[], SyncRow>(
     "SELECT last_successful_sync_at, last_attempt_at, last_error, last_error_code, retry_at FROM linear_sync_state WHERE id = 1",
   );
-  const updateSync = db.prepare<[string | null, string | null, string | null, LinearSyncState["lastErrorCode"], string | null]>(`
+  const updateSync = db.prepare<
+    [
+      string | null,
+      string | null,
+      string | null,
+      LinearSyncState["lastErrorCode"],
+      string | null,
+    ]
+  >(`
     UPDATE linear_sync_state SET
       last_successful_sync_at = ?, last_attempt_at = ?, last_error = ?,
       last_error_code = ?, retry_at = ?
@@ -192,6 +246,8 @@ export function createLinearMappingStore(db: PluginDatabase) {
         mapping.url,
         mapping.linearStateId,
         mapping.linearUpdatedAt,
+        mapping.linearProjectId,
+        mapping.linearProjectName,
         mapping.active ? 1 : 0,
       );
       return issueFromRow(getIssueByTask.get(mapping.taskId)!);
@@ -203,6 +259,16 @@ export function createLinearMappingStore(db: PluginDatabase) {
     },
     listActiveIssueMappings() {
       return listActive.all().map(issueFromRow);
+    },
+    listLinearProjects() {
+      return {
+        projects: listProjects.all().map((row) => ({
+          id: row.linear_project_id,
+          name: row.linear_project_name,
+          issueCount: row.issue_count,
+        })),
+        withoutProjectCount: countWithoutProject.get()?.issue_count ?? 0,
+      };
     },
     getSyncState(): LinearSyncState {
       const row = getSync.get();

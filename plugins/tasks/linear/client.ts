@@ -24,6 +24,7 @@ const stateSchema = z.object({
   type: z.string(),
   position: z.number(),
 });
+const projectSchema = z.object({ id: z.string(), name: z.string() });
 const isoTimestampSchema = z.iso.datetime({ offset: true });
 const calendarDateSchema = z.iso.date();
 const linearIssueUrlSchema = z.url().refine((value) => {
@@ -48,6 +49,7 @@ const issueSchema = z.object({
   updatedAt: isoTimestampSchema,
   archivedAt: isoTimestampSchema.nullable(),
   assignee: z.object({ id: z.string() }).nullable(),
+  project: projectSchema.nullable(),
   team: teamSchema,
   state: stateSchema,
 });
@@ -132,7 +134,7 @@ export interface CreateLinearClientOptions {
   timeoutMs?: number;
 }
 
-const ISSUE_FIELDS = `id identifier title description priority dueDate url updatedAt archivedAt assignee { id } team { id key name } state { id name type position }`;
+const ISSUE_FIELDS = `id identifier title description priority dueDate url updatedAt archivedAt assignee { id } project { id name } team { id key name } state { id name type position }`;
 const QUERIES = {
   ViewerAssignedIssues: `query ViewerAssignedIssues($after: String) { viewer { id name assignedIssues(first: 100, after: $after, filter: { state: { type: { nin: ["completed", "canceled", "duplicate"] } } }) { nodes { ${ISSUE_FIELDS} } pageInfo { hasNextPage endCursor } } } }`,
   IssuesByIds: `query IssuesByIds($ids: [ID!]!, $includeArchived: Boolean!) { issues(first: 50, filter: { id: { in: $ids } }, includeArchived: $includeArchived) { nodes { ${ISSUE_FIELDS} } } }`,

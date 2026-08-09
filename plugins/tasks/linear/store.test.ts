@@ -41,6 +41,8 @@ describe("Linear mapping store", () => {
         url: "https://linear.app/issue/PER-2165",
         linearStateId: "state-1",
         linearUpdatedAt: "2026-08-08T00:00:00.000Z",
+        linearProjectId: "linear-project-1",
+        linearProjectName: "Core platform",
         active: true,
       };
 
@@ -50,6 +52,16 @@ describe("Linear mapping store", () => {
       expect(mappings.getActiveIssueMapping("issue-1")?.taskId).toBe(task.id);
       expect(mappings.isMappedProject(mapped.id)).toBe(true);
       expect(mappings.isMappedProject(unmapped.id)).toBe(false);
+      expect(mappings.listLinearProjects()).toEqual({
+        projects: [
+          { id: "linear-project-1", name: "Core platform", issueCount: 1 },
+        ],
+        withoutProjectCount: 0,
+      });
+      expect(tasks.listTasks({ linearProjectId: "linear-project-1" })).toEqual([
+        task,
+      ]);
+      expect(tasks.listTasks({ linearProjectId: null })).toEqual([]);
     } finally {
       await harness.dispose();
     }
@@ -90,6 +102,8 @@ describe("Linear mapping store", () => {
         url: "https://linear.app/issue/PER-1",
         linearStateId: "state-1",
         linearUpdatedAt: "2026-08-08T00:00:00.000Z",
+        linearProjectId: null,
+        linearProjectName: null,
         active: true,
       });
       mappings.setIssueMappingActive(oldTask.id, false);
@@ -101,6 +115,8 @@ describe("Linear mapping store", () => {
         url: "https://linear.app/issue/PER-2",
         linearStateId: "state-1",
         linearUpdatedAt: "2026-08-09T00:00:00.000Z",
+        linearProjectId: null,
+        linearProjectName: null,
         active: true,
       });
       expect(mappings.getIssueMappingByTask(oldTask.id)).toMatchObject({
@@ -110,6 +126,10 @@ describe("Linear mapping store", () => {
       expect(mappings.getActiveIssueMapping("issue-1")?.taskId).toBe(
         newTask.id,
       );
+      expect(mappings.listLinearProjects()).toEqual({
+        projects: [],
+        withoutProjectCount: 1,
+      });
       expect(() => mappings.setIssueMappingActive(oldTask.id, true)).toThrow();
 
       tasks.deleteTask(oldTask.id);

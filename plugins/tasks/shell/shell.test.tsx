@@ -70,6 +70,7 @@ function seededRpc(overrides: Record<string, unknown> = {}) {
       tokenUrl: "/api/v1/plugins/tasks/token",
     }),
     listProjects: () => ({ projects: [project] }),
+    listLinearProjects: () => ({ projects: [], withoutProjectCount: 0 }),
     listFolders: () => ({ folders: [folder] }),
     listPresets: () => ({ presets: [] }),
     sidebarSummary: () => ({
@@ -83,6 +84,7 @@ function seededRpc(overrides: Record<string, unknown> = {}) {
 
 const emptyRpc = seededRpc({
   listProjects: () => ({ projects: [] }),
+  listLinearProjects: () => ({ projects: [], withoutProjectCount: 0 }),
   listFolders: () => ({ folders: [] }),
   sidebarSummary: () => ({ projects: [] }),
 });
@@ -93,6 +95,8 @@ describe("tasks route grammar", () => {
       { kind: "all" },
       { kind: "active" },
       { kind: "manage" },
+      { kind: "linear-project", linearProjectId: "linear-project-1" },
+      { kind: "linear-project", linearProjectId: null },
       { kind: "task", taskKey: "TSK-4" },
       { kind: "project", projectId: PROJECT_ID, view: "list" },
       { kind: "project", projectId: PROJECT_ID, view: "board" },
@@ -107,6 +111,7 @@ describe("tasks route grammar", () => {
       view: "board",
     });
     expect(parseTasksRoute("")).toEqual({ kind: "all" });
+    expect(parseTasksRoute("linear")).toEqual({ kind: "all" });
   });
 });
 
@@ -186,6 +191,30 @@ describe("task pager", () => {
 });
 
 describe("tasks app shell", () => {
+  it("lists Linear projects and navigates to their filtered route", async () => {
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "all" },
+      {
+        rpc: seededRpc({
+          listLinearProjects: () => ({
+            projects: [
+              { id: "linear-project-1", name: "Core platform", issueCount: 7 },
+            ],
+            withoutProjectCount: 2,
+          }),
+        }),
+      },
+    );
+    fireEvent.click(await slot.findByRole("button", { name: /Core platform/ }));
+    expect(slot.navigateCalls).toContainEqual({
+      method: "toPluginPanel",
+      path: "tasks",
+      options: { subPath: "linear/linear-project-1" },
+    });
+    expect(slot.getByRole("button", { name: /No project/ })).toBeDefined();
+  });
+
   it("keeps the first-use sidebar expanded without writing a preference", async () => {
     const slot = renderSlot(
       app.navPanels[0]!,

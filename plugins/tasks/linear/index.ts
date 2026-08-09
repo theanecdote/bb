@@ -22,6 +22,7 @@ export interface LinearRuntime {
   mutations: ReturnType<typeof createLinearMutationBridge>;
   status(): Promise<LinearSyncStatus & { configured: boolean }>;
   sync(signal?: AbortSignal): Promise<LinearSyncResult>;
+  projects(): ReturnType<LinearMappingStore["listLinearProjects"]>;
 }
 
 export function registerLinearIntegration(
@@ -52,7 +53,7 @@ export function registerLinearIntegration(
     return {
       generation: clientGeneration,
       client: (client ??= createLinearClient({ apiKey: key })),
-  };
+    };
   };
   const service = createLinearSyncService({
     // Resolve once at the start of a flight so key rotation cannot mix clients.
@@ -135,6 +136,7 @@ export function registerLinearIntegration(
   return {
     mutations,
     sync,
+    projects: () => mappings.listLinearProjects(),
     async status() {
       const configured = Boolean(await configuredKey());
       if (!configured)

@@ -5,10 +5,7 @@ import {
   type TaskStatus,
 } from "../../shared/contract.js";
 import { TASK_SORTS, type TaskSort } from "../../shared/sort.js";
-import {
-  EMPTY_FILTERS,
-  type ListFilterState,
-} from "./filter-bar.js";
+import { EMPTY_FILTERS, type ListFilterState } from "./filter-bar.js";
 
 /**
  * Client-local list filter/sort preferences. Stored in the browser profile so
@@ -24,7 +21,8 @@ export const LIST_PREFERENCE_VERSION = 1 as const;
 export type ListPreferenceScope =
   | "all"
   | "active"
-  | `project:${string}`;
+  | `project:${string}`
+  | `linear:${string}`;
 
 export interface ListPreference {
   filters: ListFilterState;
@@ -44,7 +42,10 @@ interface StoredDocumentV1 {
 export function listPreferenceScope(
   projectId: string | null,
   activeOnly: boolean,
+  linearProjectId?: string | null,
 ): ListPreferenceScope {
+  if (linearProjectId !== undefined)
+    return `linear:${linearProjectId ?? "unassigned"}`;
   if (activeOnly) return "active";
   if (projectId !== null) return `project:${projectId}`;
   return "all";
@@ -171,10 +172,7 @@ function readStorage(): ParsedStorage | null {
     // Only v1 (or missing version with a scopes map from early experiments)
     // is a fully known shape. Future versions may still expose a scopes map
     // for best-effort reads of known fields.
-    if (
-      version !== null &&
-      version < LIST_PREFERENCE_VERSION
-    ) {
+    if (version !== null && version < LIST_PREFERENCE_VERSION) {
       // No older versions shipped; refuse rather than silently invent fields.
       return null;
     }

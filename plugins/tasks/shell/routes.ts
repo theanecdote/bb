@@ -10,6 +10,7 @@ export type TasksRoute =
   | { kind: "all" }
   | { kind: "active" }
   | { kind: "manage" }
+  | { kind: "linear-project"; linearProjectId: string | null }
   | { kind: "project"; projectId: string; view: TaskViewMode }
   | { kind: "task"; taskKey: string };
 
@@ -19,6 +20,8 @@ export type TasksRoute =
  *   "all"                   → all tasks
  *   "active"                → tasks with agents working
  *   "manage"                → manage panel (labels, presets, folders)
+ *   "linear/<projectId>"    → tasks in a Linear project
+ *   "linear/unassigned"     → Linear tasks without a project
  *   "task/<taskKey>"        → task detail (e.g. task/TSK-4)
  *   "<projectId>"           → project list view
  *   "<projectId>?view=board" → project board view
@@ -43,6 +46,14 @@ export function parseTasksRoute(rawSubPath: string): TasksRoute {
   if (head === undefined || head === "all") return { kind: "all" };
   if (head === "active") return { kind: "active" };
   if (head === "manage") return { kind: "manage" };
+  if (head === "linear") {
+    const projectId = segments[1];
+    if (projectId === "unassigned")
+      return { kind: "linear-project", linearProjectId: null };
+    if (projectId !== undefined)
+      return { kind: "linear-project", linearProjectId: projectId };
+    return { kind: "all" };
+  }
   if (head === "task") {
     const taskKey = segments[1];
     if (taskKey !== undefined) return { kind: "task", taskKey };
@@ -64,6 +75,8 @@ export function tasksRouteToSubPath(route: TasksRoute): string {
       return "active";
     case "manage":
       return "manage";
+    case "linear-project":
+      return `linear/${route.linearProjectId === null ? "unassigned" : encodeURIComponent(route.linearProjectId)}`;
     case "task":
       return `task/${route.taskKey}`;
     case "project":

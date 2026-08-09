@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import type { Project, Task } from "../shared/contract.js";
+import type { LinearProject, Project, Task } from "../shared/contract.js";
 import { groupTasksByStatus } from "../views/list/lib.js";
 import { listAllTasks, useTasksQuery } from "./data.js";
 import type { TaskViewMode, TasksRoute } from "./routes.js";
@@ -50,11 +50,13 @@ export function pagerPosition(
 function TaskPager({
   taskKey,
   projectId,
+  linearProjectId,
   onNavigate,
 }: {
   taskKey: string;
   /** Scope from the list/board the user came from; null = All tasks. */
   projectId: string | null;
+  linearProjectId?: string | null;
   onNavigate: (route: TasksRoute) => void;
 }) {
   // Same query the list view issues (unfiltered): top-level tasks in the
@@ -64,10 +66,11 @@ function TaskPager({
     async (rpc) =>
       listAllTasks(rpc, {
         ...(projectId === null ? {} : { projectId }),
+        ...(linearProjectId !== undefined ? { linearProjectId } : {}),
         parentTaskId: null,
       }),
     ["tasks:changed"],
-    [projectId],
+    [projectId, linearProjectId],
   );
   const position = useMemo(
     () => (siblings.data ? pagerPosition(siblings.data, taskKey) : null),
@@ -184,13 +187,19 @@ function RefreshTasksButton() {
 export interface TasksTopbarProps {
   route: TasksRoute;
   projects: Project[] | undefined;
+  linearProjects:
+    | { projects: LinearProject[]; withoutProjectCount: number }
+    | undefined;
   sidebarCollapsed: boolean;
   /**
    * Pager scope on task routes: the list/board browsed before (projectId null
    * = All tasks). null when no list/board was visited this session (deep
    * link) — the pager then anchors to the task's own project.
    */
-  pagerScope: { projectId: string | null } | null;
+  pagerScope: {
+    projectId: string | null;
+    linearProjectId?: string | null;
+  } | null;
   onNavigate: (route: TasksRoute) => void;
   onToggleSidebar: () => void;
   onNewTask: () => void;
@@ -200,6 +209,7 @@ export interface TasksTopbarProps {
 export function TasksTopbar({
   route,
   projects,
+  linearProjects,
   sidebarCollapsed,
   pagerScope,
   onNavigate,
@@ -243,6 +253,25 @@ export function TasksTopbar({
             </span>
           </span>
         );
+      case "linear-project": {
+        const linearProject =
+          route.linearProjectId === null
+            ? { name: "No project" }
+            : linearProjects?.projects.find(
+                (candidate) => candidate.id === route.linearProjectId,
+              );
+        return (
+          <span className="flex min-w-0 items-center gap-2">
+            <Icon
+              name="Folder"
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+            <span className="truncate font-semibold">
+              {linearProject?.name ?? "Linear project"}
+            </span>
+          </span>
+        );
+      }
       case "project":
         return (
           <span className="flex min-w-0 items-center gap-2">
@@ -326,6 +355,7 @@ export function TasksTopbar({
           projectId={
             pagerScope !== null ? pagerScope.projectId : (project?.id ?? null)
           }
+          linearProjectId={pagerScope?.linearProjectId}
           onNavigate={onNavigate}
         />
       ) : null}

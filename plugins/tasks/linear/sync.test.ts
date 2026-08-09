@@ -24,6 +24,7 @@ function issue(overrides: Partial<LinearIssue> = {}): LinearIssue {
     updatedAt: "2026-08-08T00:00:00.000Z",
     archivedAt: null,
     assignee: { id: "viewer" },
+    project: null,
     team: { id: "team-per", key: "PER", name: "People" },
     state: { id: "started", name: "Started", type: "started", position: 1 },
     ...overrides,
@@ -159,6 +160,37 @@ describe("Linear projection and reconciliation", () => {
     expect(h.store.tasks.getTask(task.id)?.status).toBe("done");
   });
 
+  it("projects issues by Linear project and follows project moves", async () => {
+    const active = [issue({ project: { id: "project-a", name: "Alpha" } })];
+    const h = setup(active);
+    await h.service.sync();
+    const task = h.store.tasks.listTasks()[0]!;
+    expect(h.mappings.getIssueMappingByTask(task.id)).toMatchObject({
+      linearProjectId: "project-a",
+      linearProjectName: "Alpha",
+    });
+    expect(h.mappings.listLinearProjects()).toEqual({
+      projects: [{ id: "project-a", name: "Alpha", issueCount: 1 }],
+      withoutProjectCount: 0,
+    });
+
+    active[0] = issue({
+      project: { id: "project-b", name: "Beta" },
+      updatedAt: "2026-08-09T00:00:00.000Z",
+    });
+    await h.service.sync();
+    expect(h.mappings.listLinearProjects()).toEqual({
+      projects: [{ id: "project-b", name: "Beta", issueCount: 1 }],
+      withoutProjectCount: 0,
+    });
+    expect(h.store.tasks.listTasks({ linearProjectId: "project-a" })).toEqual(
+      [],
+    );
+    expect(h.store.tasks.listTasks({ linearProjectId: "project-b" })).toEqual([
+      expect.objectContaining({ id: task.id }),
+    ]);
+  });
+
   it("reconciles terminal state before archive and later reactivates the same task", async () => {
     const active = [issue()];
     const h = setup(active);
@@ -250,12 +282,16 @@ describe("Linear projection and reconciliation", () => {
     expect(h.warn).toHaveBeenCalledWith(
       "Linear sync internal failure: Error (SQLITE_BUSY)",
     );
-    vi.mocked(h.client.viewerAssignedIssues).mockRejectedValueOnce("raw secret");
+    vi.mocked(h.client.viewerAssignedIssues).mockRejectedValueOnce(
+      "raw secret",
+    );
     await h.service.sync();
     expect(h.warn).toHaveBeenCalledWith(
       "Linear sync internal failure: non-error rejection",
     );
-    expect(h.warn).not.toHaveBeenCalledWith(expect.stringContaining("raw secret"));
+    expect(h.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining("raw secret"),
+    );
     expect(h.service.getStatus().lastSuccessfulSyncAt).toBe(
       "2026-08-08T12:00:00.000Z",
     );

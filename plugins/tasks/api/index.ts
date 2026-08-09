@@ -718,9 +718,16 @@ export function registerHandlers(
   linear?: {
     status(): Promise<LinearSyncStatus & { configured: boolean }>;
     sync(): Promise<LinearSyncResult>;
+    projects(): {
+      projects: Array<{ id: string; name: string; issueCount: number }>;
+      withoutProjectCount: number;
+    };
   },
 ): PluginRpcHandlers<typeof tasksRpcContract> {
   return {
+    listLinearProjects() {
+      return linear?.projects() ?? { projects: [], withoutProjectCount: 0 };
+    },
     linearStatus: async () =>
       linear
         ? await linear.status()
@@ -985,6 +992,7 @@ export function registerHandlers(
       try {
         const page = store.tasks.listTasksPage({
           projectId: input.projectId,
+          linearProjectId: input.linearProjectId,
           statuses: input.statuses,
           priorities: input.priorities,
           labelIds: input.labelIds,
@@ -1297,6 +1305,10 @@ export function registerTasksApi(
   linear?: {
     status(): Promise<LinearSyncStatus & { configured: boolean }>;
     sync(): Promise<LinearSyncResult>;
+    projects(): {
+      projects: Array<{ id: string; name: string; issueCount: number }>;
+      withoutProjectCount: number;
+    };
   },
 ): ReturnType<typeof registerHandlers> {
   const handlers = registerHandlers(bb, store, mutations, linear);

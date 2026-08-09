@@ -17,6 +17,7 @@ const issue = {
   updatedAt: "2026-08-08T00:00:00.000Z",
   archivedAt: null,
   assignee: { id: "viewer-1" },
+  project: { id: "project-1", name: "Core platform" },
   team: { id: "team-1", key: "ENG", name: "Engineering" },
   state: { id: "state-1", name: "Started", type: "started", position: 1 },
 };
@@ -60,10 +61,17 @@ describe("Linear GraphQL client", () => {
       });
       return response(assignedPage());
     });
-    await createLinearClient({
+    const snapshot = await createLinearClient({
       apiKey: "lin_api_secret",
       fetch,
     }).viewerAssignedIssues();
+    expect(snapshot.issues[0]?.project).toEqual({
+      id: "project-1",
+      name: "Core platform",
+    });
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)).query).toContain(
+      "project { id name }",
+    );
     expect(fetch).toHaveBeenCalledWith(
       "https://api.linear.app/graphql",
       expect.anything(),
