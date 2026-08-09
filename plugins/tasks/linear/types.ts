@@ -77,6 +77,10 @@ export interface LinearIssueUpdate {
 export interface LinearClient {
   viewerAssignedIssues(signal?: AbortSignal): Promise<LinearAssignedSnapshot>;
   projects(signal?: AbortSignal): Promise<LinearProject[]>;
+  activeProjectIssues(
+    projectIds: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<LinearIssue[]>;
   issueLabels(signal?: AbortSignal): Promise<LinearLabel[]>;
   blockingRelationsByIssueIds(
     ids: readonly string[],

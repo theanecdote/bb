@@ -52,6 +52,7 @@ describe("Tasks RPC domain API", () => {
     });
     const client: LinearClient = {
       viewerAssignedIssues: vi.fn(),
+      activeProjectIssues: vi.fn(),
       projects: vi.fn(),
       issueLabels: vi.fn(),
       blockingRelationsByIssueIds: vi.fn(),
@@ -166,6 +167,7 @@ describe("Tasks RPC domain API", () => {
     });
     const client: LinearClient = {
       viewerAssignedIssues: vi.fn(),
+      activeProjectIssues: vi.fn(),
       projects: vi.fn(),
       issueLabels: vi.fn(),
       blockingRelationsByIssueIds: vi.fn(),
@@ -237,6 +239,7 @@ describe("Tasks RPC domain API", () => {
     });
     const client: LinearClient = {
       viewerAssignedIssues: vi.fn(),
+      activeProjectIssues: vi.fn(),
       projects: vi.fn(),
       issueLabels: vi.fn(),
       blockingRelationsByIssueIds: vi.fn(),
@@ -419,6 +422,7 @@ describe("Tasks RPC domain API", () => {
     });
     const client: LinearClient = {
       viewerAssignedIssues: vi.fn(),
+      activeProjectIssues: vi.fn(),
       projects: vi.fn(),
       issueLabels: vi.fn(),
       blockingRelationsByIssueIds: vi.fn(),

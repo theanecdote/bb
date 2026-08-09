@@ -192,22 +192,34 @@ export function createLinearSyncService(
       const client =
         typeof deps.client === "function" ? await deps.client() : deps.client;
       // All network work and all validation happen before the first mutation.
-      const snapshot = await client.viewerAssignedIssues(signal);
-      const [projects, labels, blockingRelations] = await Promise.all([
-        client.projects(signal),
-        client.issueLabels(signal),
-        client.blockingRelationsByIssueIds(
-          snapshot.issues.map((issue) => issue.id),
+      const assigned = await client.viewerAssignedIssues(signal);
+      const projects = await client.projects(signal);
+      const [projectIssues, labels] = await Promise.all([
+        client.activeProjectIssues(
+          projects.map((project) => project.id),
           signal,
         ),
+        client.issueLabels(signal),
       ]);
+      const issues = [
+        ...new Map(
+          [...assigned.issues, ...projectIssues].map((issue) => [
+            issue.id,
+            issue,
+          ]),
+        ).values(),
+      ];
+      const blockingRelations = await client.blockingRelationsByIssueIds(
+        issues.map((issue) => issue.id),
+        signal,
+      );
       const blockingByIssue = new Map(
         blockingRelations.map((entry) => [entry.linearIssueId, entry]),
       );
-      validateSnapshot(snapshot.issues);
-      viewerName = snapshot.viewerName;
-      activeIssueCount = snapshot.issues.length;
-      const activeIds = new Set(snapshot.issues.map((issue) => issue.id));
+      validateSnapshot(issues);
+      viewerName = assigned.viewerName;
+      activeIssueCount = issues.length;
+      const activeIds = new Set(issues.map((issue) => issue.id));
       const missing = deps.mappings
         .listActiveIssueMappings()
         .filter((mapping) => !activeIds.has(mapping.linearIssueId));
@@ -238,7 +250,7 @@ export function createLinearSyncService(
           })),
         );
         const teams = new Map(
-          snapshot.issues.map((issue) => [issue.team.id, issue.team]),
+          issues.map((issue) => [issue.team.id, issue.team]),
         );
         for (const team of teams.values()) {
           let mapping = deps.mappings.getTeamMapping(team.id);
@@ -328,7 +340,7 @@ export function createLinearSyncService(
           }
         }
 
-        for (const issue of snapshot.issues) {
+        for (const issue of issues) {
           const team = deps.mappings.getTeamMapping(issue.team.id)!;
           let mapping = deps.mappings.getActiveIssueMapping(issue.id);
           if (mapping && mapping.linearTeamId !== issue.team.id) {
@@ -458,7 +470,7 @@ export function createLinearSyncService(
             issue &&
             (terminal !== undefined ||
               issue.archivedAt !== null ||
-              issue.assignee?.id !== snapshot.viewerId)
+              issue.assignee?.id !== assigned.viewerId)
           ) {
             deps.mappings.setIssueMappingActive(mapping.taskId, false);
             deactivatedTasks++;
