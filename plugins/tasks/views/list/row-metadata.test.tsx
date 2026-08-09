@@ -104,6 +104,12 @@ function renderList(fixture: ListFixture) {
     {
       rpc: {
         listProjects: () => ({ projects: [project] }),
+        listBbProjects: () => ({
+          bbProjects: [
+            { id: "proj_override", name: "Override workspace" },
+            { id: "proj_fallback", name: "Fallback workspace" },
+          ],
+        }),
         listFolders: () => ({ folders: [] }),
         listPresets: () => ({ presets: [] }),
         sidebarSummary: () => ({ projects: [] }),
@@ -202,10 +208,10 @@ describe("list-row metadata rail", () => {
 
     expect(
       slot.getByTitle("Execution target (task override)").textContent,
-    ).toBe("proj_override");
+    ).toBe("Override workspace");
     expect(
       slot.getByTitle("Execution target (tracker project)").textContent,
-    ).toBe("proj_fallback");
+    ).toBe("Fallback workspace");
   });
 
   it("fetches no comment/attachment data and renders no counts", async () => {

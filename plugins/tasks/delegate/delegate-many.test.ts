@@ -5,7 +5,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "../api/index.js";
 import type { LinearMutationBridge } from "../linear/mutations.js";
-import { LinearMutationError } from "../linear/mutations.js";
+import {
+  LinearMutationError,
+  LinearViewerChangedError,
+} from "../linear/mutations.js";
 import { delegationRpcContract } from "./contract.js";
 import { registerDelegation } from "./index.js";
 
@@ -65,7 +68,7 @@ function setup(
     builtin: false,
   });
   registerDelegation(host.bb, store, mutations);
-  return { ...host, store, tasks, preset };
+  return { ...host, store, project, tasks, preset };
 }
 
 describe("delegateMany", () => {
@@ -127,9 +130,14 @@ describe("delegateMany", () => {
         },
       ],
     });
-    await h.harness.callRpc("executionTargetsSet", {
-      taskIds: [taskId],
-      bbProjectId: "proj_override",
+    expect(
+      await h.harness.callRpc("executionTargetsSet", {
+        taskIds: [taskId],
+        bbProjectId: "proj_override",
+        expectedViewerId: "viewer",
+      }),
+    ).toEqual({
+      results: [{ ok: true, taskId, claimed: true, ownership: "claimed" }],
     });
     expect(h.store.executionTargets([taskId]).get(taskId)).toBe(
       "proj_override",
@@ -147,12 +155,65 @@ describe("delegateMany", () => {
       ],
     });
     expect(claimTask).toHaveBeenCalledTimes(1);
-    await expect(
-      h.harness.callRpc("executionTargetsSet", {
+    expect(
+      await h.harness.callRpc("executionTargetsSet", {
         taskIds: [taskId],
         bbProjectId: "proj_deleted",
+        expectedViewerId: "viewer",
       }),
-    ).rejects.toThrow(/unavailable/);
+    ).toEqual({
+      results: [
+        {
+          ok: false,
+          taskId,
+          error: {
+            code: "spawn_target_invalid",
+            message: "BB project is unavailable: proj_deleted",
+          },
+        },
+      ],
+    });
+  });
+
+  it("keeps an absent valid task ID ordered and only persists the valid task", async () => {
+    const claimTask = vi.fn(async () => ({
+      claimed: true,
+      viewerId: "viewer",
+    }));
+    const h = setup(1, undefined, { claimTask } as LinearMutationBridge);
+    const taskId = h.tasks[0]!.id;
+    const absentTaskId = "01K00000000000000000000000";
+    const setExecutionTarget = vi.spyOn(h.store, "setExecutionTarget");
+
+    const result = await h.harness.callRpc("executionTargetsSet", {
+      taskIds: [taskId, absentTaskId],
+      bbProjectId: "proj_override",
+      expectedViewerId: "viewer",
+    });
+
+    expect(result.results).toEqual([
+      {
+        ok: true,
+        taskId,
+        claimed: true,
+        ownership: "claimed",
+      },
+      {
+        ok: false,
+        taskId: absentTaskId,
+        error: {
+          code: "task_not_found",
+          message: `Task not found: ${absentTaskId}`,
+        },
+      },
+    ]);
+    expect(claimTask).toHaveBeenCalledOnce();
+    expect(claimTask).toHaveBeenCalledWith(taskId, "viewer");
+    expect(setExecutionTarget).toHaveBeenCalledOnce();
+    expect(setExecutionTarget).toHaveBeenCalledWith(taskId, "proj_override");
+    expect(h.store.executionTargets([taskId, absentTaskId])).toEqual(
+      new Map([[taskId, "proj_override"]]),
+    );
   });
 
   it("rejects an unavailable explicit assign-only project before claims or target writes", async () => {
@@ -208,14 +269,127 @@ describe("delegateMany", () => {
     inactiveTaskId = h.tasks[1]!.id;
     const setExecutionTarget = vi.spyOn(h.store, "setExecutionTarget");
 
-    await expect(
-      h.harness.callRpc("executionTargetsSet", {
+    expect(
+      await h.harness.callRpc("executionTargetsSet", {
         taskIds: h.tasks.map((task) => task.id),
         bbProjectId: "proj_override",
+        expectedViewerId: null,
       }),
-    ).rejects.toThrow(/inactive historical Linear mapping/);
-    expect(claimTask).not.toHaveBeenCalled();
-    expect(setExecutionTarget).not.toHaveBeenCalled();
+    ).toEqual({
+      results: [
+        {
+          ok: true,
+          taskId: h.tasks[0]!.id,
+          claimed: false,
+          ownership: "local",
+        },
+        {
+          ok: false,
+          taskId: h.tasks[1]!.id,
+          error: {
+            code: "inactive_mapping",
+            message: "This task has an inactive historical Linear mapping",
+          },
+        },
+      ],
+    });
+    // Preflight is complete before mutation, but valid tasks still proceed.
+    expect(claimTask).toHaveBeenCalledOnce();
+    expect(setExecutionTarget).toHaveBeenCalledOnce();
+  });
+
+  it("returns completed, failed, and later successful target writes", async () => {
+    const claimTask = vi.fn(async () => {
+      if (claimTask.mock.calls.length === 2)
+        throw new LinearMutationError("linear_write_failed", "Linear rejected");
+      return { claimed: true, viewerId: "viewer" };
+    });
+    const h = setup(3, undefined, { claimTask } as LinearMutationBridge);
+
+    const result = await h.harness.callRpc("executionTargetsSet", {
+      taskIds: h.tasks.map((task) => task.id),
+      bbProjectId: "proj_override",
+      expectedViewerId: "viewer",
+    });
+
+    expect(result.results).toEqual([
+      {
+        ok: true,
+        taskId: h.tasks[0]!.id,
+        claimed: true,
+        ownership: "claimed",
+      },
+      {
+        ok: false,
+        taskId: h.tasks[1]!.id,
+        error: { code: "linear_write_failed", message: "Linear rejected" },
+      },
+      {
+        ok: true,
+        taskId: h.tasks[2]!.id,
+        claimed: true,
+        ownership: "claimed",
+      },
+    ]);
+  });
+
+  it("stops target writes at the first rate limit and includes retryAt", async () => {
+    const retryAt = "2026-08-09T12:00:00.000Z";
+    const claimTask = vi.fn(async () => {
+      if (claimTask.mock.calls.length === 2)
+        throw new LinearMutationError(
+          "linear_rate_limited",
+          "Linear is rate limited",
+          retryAt,
+        );
+      return { claimed: false, viewerId: "viewer" };
+    });
+    const h = setup(4, undefined, { claimTask } as LinearMutationBridge);
+
+    const result = await h.harness.callRpc("executionTargetsSet", {
+      taskIds: h.tasks.map((task) => task.id),
+      bbProjectId: "proj_override",
+      expectedViewerId: "viewer",
+    });
+
+    expect(result.results[0]).toMatchObject({
+      ok: true,
+      ownership: "unchanged",
+    });
+    expect(result.results.slice(1)).toEqual(
+      h.tasks.slice(1).map((task) => ({
+        ok: false,
+        taskId: task.id,
+        error: {
+          code: "rate_limited",
+          message: "Linear is rate limited",
+          retryAt,
+        },
+      })),
+    );
+    expect(claimTask).toHaveBeenCalledTimes(2);
+    expect(h.store.executionTargets(h.tasks.map((task) => task.id)).size).toBe(
+      1,
+    );
+  });
+
+  it("does not persist a target when the displayed Linear viewer changed", async () => {
+    const claimTask = vi.fn(async () => {
+      throw new LinearViewerChangedError();
+    });
+    const h = setup(1, undefined, { claimTask } as LinearMutationBridge);
+
+    const result = await h.harness.callRpc("executionTargetsSet", {
+      taskIds: [h.tasks[0]!.id],
+      bbProjectId: "proj_override",
+      expectedViewerId: "viewer-a",
+    });
+
+    expect(result.results[0]).toMatchObject({
+      ok: false,
+      error: { code: "viewer_changed" },
+    });
+    expect(h.store.executionTargets([h.tasks[0]!.id]).size).toBe(0);
   });
 
   it("assigns without spawning and assigns plus starts with a project override", async () => {
@@ -247,6 +421,32 @@ describe("delegateMany", () => {
     expect(
       h.tasks.map((task) => h.store.executionTargets([task.id]).get(task.id)),
     ).toEqual(["proj_override", "proj_override"]);
+  });
+
+  it("preflights unlinked assign-only tasks before any claim", async () => {
+    const claimTask = vi.fn();
+    const h = setup(2, undefined, {
+      claimTask,
+    } as unknown as LinearMutationBridge);
+    h.store.tasks.updateProject(h.project.id, { linkedBbProjectId: null });
+
+    const result = await h.harness.callRpc("delegateMany", {
+      invocationId: "assign-only-unlinked",
+      taskIds: h.tasks.map((task) => task.id),
+      start: false,
+    });
+
+    expect(result.results).toEqual(
+      h.tasks.map((task) => ({
+        ok: false,
+        taskId: task.id,
+        error: {
+          code: "project_not_linked",
+          message: 'Task project "Tasks" is not linked to a bb project',
+        },
+      })),
+    );
+    expect(claimTask).not.toHaveBeenCalled();
   });
 
   it("replays completed invocations, rejects changed fingerprints, and single-flights concurrent calls", async () => {

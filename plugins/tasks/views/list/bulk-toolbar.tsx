@@ -54,10 +54,23 @@ export function BulkToolbar({
   const [presetId, setPresetId] = useState("");
   const [command, setCommand] = useState("");
   const [confirming, setConfirming] = useState<BulkAction | null>(null);
+  const [confirmingTarget, setConfirmingTarget] = useState(false);
   const [running, setRunning] = useState(false);
   const [createPresetKey, setCreatePresetKey] = useState<number | null>(null);
   const pendingInvocation = useRef<PendingInvocation | null>(null);
+  const focusedRequestedAction = useRef<BulkAction | null>(null);
   const presetSelectRef = useRef<HTMLSelectElement>(null);
+  const viewerId = linearStatus.data?.viewerId;
+  const viewerLabel =
+    linearStatus.data?.viewerDisplayName ??
+    linearStatus.data?.viewerName ??
+    viewerId;
+  const viewerIdentityReady = Boolean(
+    !linearStatus.isLoading &&
+    linearStatus.error === null &&
+    viewerId?.trim() &&
+    viewerLabel?.trim(),
+  );
   const counts = useMemo(
     () => ({
       writable: tasks.filter((task) => task.linearSource?.active).length,
@@ -68,15 +81,28 @@ export function BulkToolbar({
       reassigned: tasks.filter(
         (task) =>
           task.linearSource?.active &&
-          task.linearSource.assignee?.id !== linearStatus.data?.viewerId,
+          task.linearSource.assignee !== null &&
+          task.linearSource.assignee.id !== viewerId,
+      ).length,
+      unassigned: tasks.filter(
+        (task) =>
+          task.linearSource?.active && task.linearSource.assignee === null,
       ).length,
     }),
-    [tasks, linearStatus.data?.viewerId],
+    [tasks, viewerId],
   );
+  const targetNeedsViewerIdentity = counts.writable > 0;
+  const canSetTarget = !targetNeedsViewerIdentity || viewerIdentityReady;
   const project = projects.data?.find((item) => item.id === projectId);
   const preset = presets.data?.find((item) => item.id === presetId);
   useEffect(() => {
-    if (!requestedAction) return;
+    if (!canSetTarget) setConfirmingTarget(false);
+  }, [canSetTarget]);
+  useEffect(() => {
+    if (!requestedAction) {
+      focusedRequestedAction.current = null;
+      return;
+    }
     const loadedPresets = presets.data;
     if (requestedAction === "start") {
       if (loadedPresets === undefined) return;
@@ -86,7 +112,10 @@ export function BulkToolbar({
         return;
       }
       if (!preset) {
-        presetSelectRef.current?.focus();
+        if (focusedRequestedAction.current !== requestedAction) {
+          focusedRequestedAction.current = requestedAction;
+          presetSelectRef.current?.focus();
+        }
         return;
       }
     }
@@ -96,6 +125,7 @@ export function BulkToolbar({
 
   const updateExecutionTargets = async (clear: boolean) => {
     if (tasks.length > 25) return;
+    if (!clear && !canSetTarget) return;
     setRunning(true);
     try {
       if (clear) {
@@ -104,11 +134,28 @@ export function BulkToolbar({
         });
         onComplete(`Cleared ${tasks.length} task overrides`);
       } else if (projectId) {
-        await delegationRpc.call("executionTargetsSet", {
+        const response = await delegationRpc.call("executionTargetsSet", {
           taskIds: tasks.map((task) => task.id),
           bbProjectId: projectId,
+          expectedViewerId: targetNeedsViewerIdentity ? viewerId! : null,
         });
-        onComplete(`Set ${tasks.length} task overrides`);
+        const successes = response.results.filter((result) => result.ok);
+        const failures = response.results.filter((result) => !result.ok);
+        const ownership = (value: "claimed" | "unchanged" | "local") =>
+          successes.filter((result) => result.ownership === value).length;
+        const failureSummary = failures
+          .map((result) =>
+            result.error.code === "viewer_changed"
+              ? "Linear viewer changed; review and confirm again"
+              : result.error.code === "rate_limited" && result.error.retryAt
+                ? `${result.error.message} (retry at ${result.error.retryAt})`
+                : result.error.message,
+          )
+          .join("; ");
+        onComplete(
+          `${ownership("claimed")} claimed, ${ownership("unchanged")} unchanged, ${ownership("local")} local${failureSummary ? `; ${failures.length} failed: ${failureSummary}` : ""}`,
+          failures.length > 0,
+        );
       }
     } catch (error) {
       onComplete(error instanceof Error ? error.message : String(error), true);
@@ -171,10 +218,7 @@ export function BulkToolbar({
     }
   };
 
-  const viewer =
-    linearStatus.data?.viewerDisplayName ??
-    linearStatus.data?.viewerName ??
-    "the authenticated Linear viewer";
+  const viewer = viewerLabel ?? "the authenticated Linear viewer";
   const action = confirming;
   return (
     <>
@@ -205,8 +249,10 @@ export function BulkToolbar({
         <Button
           size="sm"
           variant="outline"
-          disabled={running || !projectId || tasks.length > 25}
-          onClick={() => void updateExecutionTargets(false)}
+          disabled={running || !projectId || tasks.length > 25 || !canSetTarget}
+          onClick={() => {
+            if (canSetTarget) setConfirmingTarget(true);
+          }}
         >
           Save target
         </Button>
@@ -274,6 +320,14 @@ export function BulkToolbar({
           Clear
         </Button>
       </div>
+      <ConfirmDialog
+        open={confirmingTarget}
+        onOpenChange={setConfirmingTarget}
+        title={`Set execution target for ${tasks.length} tasks?`}
+        confirmLabel="Set target"
+        onConfirm={() => void updateExecutionTargets(false)}
+        description={`${counts.writable} writable mapped Linear issues will be reassigned to ${viewer}; ${counts.reassigned} currently have another owner and ${counts.unassigned} are unassigned. ${counts.local} local tasks have no Linear ownership changes. ${counts.inactive} inactive mappings cannot be claimed and may return a typed failure. Project: ${project?.name ?? "unknown"}.`}
+      />
       <ConfirmDialog
         open={action !== null}
         onOpenChange={(open) => {

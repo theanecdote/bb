@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Label } from "../../shared/contract.js";
-import { useProjects } from "../../shell/data.js";
+import { useProjects, useTasksQuery } from "../../shell/data.js";
 import { useTasksNavigation } from "../../shell/routes.js";
 import { NewTaskDialog } from "../manage/index.js";
 import { DetailToasts, useDetailToasts } from "../detail/toast.js";
@@ -102,6 +102,17 @@ export function ListView({
 }: ListViewProps) {
   const navigation = useTasksNavigation();
   const projects = useProjects();
+  const bbProjects = useTasksQuery(
+    async (rpc) => (await rpc.call("listBbProjects")).bbProjects,
+    ["projects:changed"],
+  );
+  const bbProjectNames = useMemo(
+    () =>
+      new Map(
+        (bbProjects.data ?? []).map((project) => [project.id, project.name]),
+      ),
+    [bbProjects.data],
+  );
   const { toasts, push, dismiss } = useDetailToasts();
   const preferenceScope = listPreferenceScope(
     projectId,
@@ -253,6 +264,9 @@ export function ListView({
       return next.size === current.size ? current : next;
     });
   }, [displayTasks]);
+  useEffect(() => {
+    if (selectedIds.size === 0) setRequestedBulkAction(null);
+  }, [selectedIds.size]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (
@@ -412,6 +426,7 @@ export function ListView({
             showProject={showProject}
             labelsById={labelsById}
             projectLabels={labelsByProject.get(task.projectId) ?? []}
+            bbProjectNames={bbProjectNames}
             onEdit={edits.edit}
             onOpen={() => navigation.go({ kind: "task", taskKey: task.key })}
             pending={edits.pending.has(task.id)}

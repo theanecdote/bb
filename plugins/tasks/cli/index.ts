@@ -139,6 +139,35 @@ interface PluginStatus {
 
 type TasksDomain = ReturnType<typeof registerHandlers>;
 type ListTasksInput = Parameters<TasksDomain["listTasks"]>[0];
+type ExecutionTargetSetResult = z.infer<
+  typeof delegationRpcContract.executionTargetsSet.output
+>["results"][number];
+
+export function executionTargetSetTableRows(
+  results: ReadonlyArray<ExecutionTargetSetResult & { key: string }>,
+): string[][] {
+  return results.map((item) => {
+    if (item.ok) {
+      return [
+        item.key,
+        item.ownership === "claimed"
+          ? "set and assigned"
+          : item.ownership === "unchanged"
+            ? "set; already assigned"
+            : "set; local task",
+        "-",
+      ];
+    }
+    return [
+      item.key,
+      item.error.code,
+      [
+        item.error.message,
+        ...(item.error.retryAt ? [`retry at ${item.error.retryAt}`] : []),
+      ].join("; "),
+    ];
+  });
+}
 
 function normalizePrefix(value: string): string {
   return value.trim().toUpperCase();
@@ -1891,6 +1920,7 @@ async function runExecutionTarget(
   if (!action || action === "--help" || action === "help")
     return EXECUTION_TARGET_HELP;
   const args = parseArgs(rest);
+  if (args.flags.has("help")) return EXECUTION_TARGET_HELP;
   assertAllowed(args, action === "set" ? ["bb-project"] : []);
   if (args.positionals.length < 1 || args.positionals.length > 25)
     throw new CliError(`Usage: ${EXECUTION_TARGET_HELP}`);
@@ -1902,6 +1932,8 @@ async function runExecutionTarget(
   const tasks = await Promise.all(
     args.positionals.map((address) => resolveTask(domain, address)),
   );
+  if (new Set(tasks.map((task) => task.id)).size !== tasks.length)
+    throw new CliError("tasks must be unique");
   const handlers = delegationHandlers(bb, store, mutations);
   if (action === "list") {
     const result = await handlers.executionTargetsList({
@@ -1924,9 +1956,14 @@ async function runExecutionTarget(
         );
   }
   if (action === "set") {
+    const hasMappedTask = tasks.some((task) => task.linearSource?.active);
+    const expectedViewerId = hasMappedTask
+      ? mutations.persistedViewerId()
+      : null;
     const result = await handlers.executionTargetsSet({
       taskIds: tasks.map((task) => task.id),
       bbProjectId: requireOption(args, "bb-project"),
+      expectedViewerId,
     });
     const keyed = result.results.map((item, index) => ({
       key: tasks[index]!.key,
@@ -1935,11 +1972,8 @@ async function runExecutionTarget(
     return args.flags.has("json")
       ? json({ results: keyed })
       : table(
-          ["TASK", "RESULT"],
-          keyed.map((item) => [
-            item.key,
-            item.claimed ? "set and assigned" : "set",
-          ]),
+          ["TASK", "RESULT", "DETAIL"],
+          executionTargetSetTableRows(keyed),
           "No tasks.",
         );
   }

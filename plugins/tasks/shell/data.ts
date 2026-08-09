@@ -120,6 +120,7 @@ export function useTasksQuery<T>(
   const depsKey = JSON.stringify(deps);
   const refresh = useCallback(() => {
     const seq = ++seqRef.current;
+    setState((current) => ({ ...current, isLoading: true }));
     return fetcherRef.current(rpc).then(
       (data) => {
         if (seq !== seqRef.current) return;

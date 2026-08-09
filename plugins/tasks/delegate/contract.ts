@@ -121,12 +121,43 @@ export const delegationRpcContract = defineRpcContract({
       .object({
         taskIds: taskIdsSchema,
         bbProjectId: z.string().startsWith("proj_"),
+        expectedViewerId: z.string().min(1).nullable(),
       })
       .strict(),
     output: z
       .object({
         results: z.array(
-          z.object({ taskId: idSchema, claimed: z.boolean() }).strict(),
+          z.discriminatedUnion("ok", [
+            z
+              .object({
+                ok: z.literal(true),
+                taskId: idSchema,
+                claimed: z.boolean(),
+                ownership: z.enum(["claimed", "unchanged", "local"]),
+              })
+              .strict(),
+            z
+              .object({
+                ok: z.literal(false),
+                taskId: idSchema,
+                error: z
+                  .object({
+                    code: z.enum([
+                      "task_not_found",
+                      "project_not_linked",
+                      "spawn_target_invalid",
+                      "inactive_mapping",
+                      "linear_write_failed",
+                      "viewer_changed",
+                      "rate_limited",
+                    ]),
+                    message: z.string(),
+                    retryAt: z.string().optional(),
+                  })
+                  .strict(),
+              })
+              .strict(),
+          ]),
         ),
       })
       .strict(),

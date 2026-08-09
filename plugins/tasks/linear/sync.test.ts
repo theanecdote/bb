@@ -571,4 +571,125 @@ describe("Linear projection and reconciliation", () => {
     await flight;
     expect(second.viewerAssignedIssues).not.toHaveBeenCalled();
   });
+
+  it("discards a completed snapshot after its credential generation changes", async () => {
+    const h = setup();
+    let currentGeneration = 1;
+    let release!: () => void;
+    vi.mocked(h.client.viewerAssignedIssues).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              viewerId: "viewer-a",
+              viewerName: "A",
+              issues: [issue()],
+            });
+        }),
+    );
+    const service = createLinearSyncService({
+      client: async () => ({
+        generation: currentGeneration,
+        apiKeyFingerprint: `key-${currentGeneration}`,
+        client: h.client,
+      }),
+      isCurrentSnapshot: (snapshot) =>
+        snapshot.generation === currentGeneration,
+      mappings: h.mappings,
+      store: h.store,
+    });
+
+    const oldFlight = service.sync();
+    await vi.waitFor(() =>
+      expect(h.client.viewerAssignedIssues).toHaveBeenCalledOnce(),
+    );
+    currentGeneration = 2;
+    h.mappings.clearViewerIdentity();
+    release();
+    await expect(oldFlight).resolves.toMatchObject({ ok: false });
+    expect(h.mappings.getSyncState().viewerId).toBeNull();
+    expect(h.store.tasks.listTasks({})).toHaveLength(0);
+
+    vi.mocked(h.client.viewerAssignedIssues).mockResolvedValueOnce({
+      viewerId: "viewer-b",
+      viewerName: "B",
+      issues: [],
+    });
+    await expect(service.sync()).resolves.toMatchObject({ ok: true });
+    expect(h.mappings.getSyncState()).toMatchObject({
+      viewerId: "viewer-b",
+      apiKeyFingerprint: "key-2",
+    });
+  });
+
+  it("discards an old credential request failure before mutating sync state", async () => {
+    const h = setup();
+    let currentGeneration = 1;
+    let rejectOldRequest!: (error: Error) => void;
+    vi.mocked(h.client.viewerAssignedIssues).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectOldRequest = reject;
+        }),
+    );
+    const service = createLinearSyncService({
+      client: async () => ({
+        generation: currentGeneration,
+        apiKeyFingerprint: `key-${currentGeneration}`,
+        client: h.client,
+      }),
+      isCurrentSnapshot: (snapshot) =>
+        snapshot.generation === currentGeneration,
+      mappings: h.mappings,
+      store: h.store,
+      warn: h.warn,
+    });
+
+    const oldFlight = service.sync();
+    await vi.waitFor(() =>
+      expect(h.client.viewerAssignedIssues).toHaveBeenCalledOnce(),
+    );
+    currentGeneration = 2;
+    h.mappings.clearViewerIdentity();
+    rejectOldRequest(
+      Object.assign(new Error("old key rejected"), {
+        rejectedCredentials: true,
+      }),
+    );
+
+    await expect(oldFlight).resolves.toMatchObject({ ok: false });
+    expect(service.getStatus()).toMatchObject({
+      viewerId: null,
+      viewerName: null,
+      viewerDisplayName: null,
+      activeIssueCount: 0,
+      lastAttemptAt: null,
+      lastError: null,
+    });
+    expect(service.rejectedCredentials()).toBe(false);
+    expect(h.mappings.getSyncState()).toMatchObject({
+      viewerId: null,
+      apiKeyFingerprint: null,
+      lastAttemptAt: null,
+      lastError: null,
+    });
+    expect(h.store.tasks.listProjects()).toHaveLength(0);
+    expect(h.store.tasks.listTasks({})).toHaveLength(0);
+    expect(h.mappings.listLinearProjects().projects).toHaveLength(0);
+    expect(h.warn).not.toHaveBeenCalled();
+
+    vi.mocked(h.client.viewerAssignedIssues).mockResolvedValueOnce({
+      viewerId: "viewer-b",
+      viewerName: "B",
+      viewerDisplayName: "Viewer B",
+      issues: [],
+    });
+    await expect(service.sync()).resolves.toMatchObject({ ok: true });
+    expect(service.getStatus()).toMatchObject({
+      viewerId: "viewer-b",
+      viewerName: "B",
+      lastError: null,
+    });
+    expect(h.mappings.getSyncState().apiKeyFingerprint).toBe("key-2");
+  });
 });

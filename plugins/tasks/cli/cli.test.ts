@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createStore } from "../api";
 import { createLinearMappingStore } from "../linear/store";
 import plugin from "../server";
+import { executionTargetSetTableRows } from "./index";
 
 // Passthrough mock with one injectable failure: files named boom.bin fail at
 // blob-write time, simulating a post-preflight persistence error so the
@@ -90,6 +91,60 @@ function stdout(result: {
 }
 
 describe("bb tasks CLI", () => {
+  it("preserves ordered typed details in human execution-target set rows", () => {
+    const retryAt = "2026-08-09T12:00:00.000Z";
+    expect(
+      executionTargetSetTableRows([
+        {
+          key: "TGT-1",
+          ok: true,
+          taskId: "01K00000000000000000000001",
+          claimed: true,
+          ownership: "claimed",
+        },
+        {
+          key: "TGT-2",
+          ok: true,
+          taskId: "01K00000000000000000000002",
+          claimed: false,
+          ownership: "unchanged",
+        },
+        {
+          key: "TGT-3",
+          ok: true,
+          taskId: "01K00000000000000000000003",
+          claimed: false,
+          ownership: "local",
+        },
+        {
+          key: "TGT-4",
+          ok: false,
+          taskId: "01K00000000000000000000004",
+          error: {
+            code: "linear_write_failed",
+            message: "Linear rejected the claim",
+          },
+        },
+        {
+          key: "TGT-5",
+          ok: false,
+          taskId: "01K00000000000000000000005",
+          error: {
+            code: "rate_limited",
+            message: "Linear is rate limited",
+            retryAt,
+          },
+        },
+      ]),
+    ).toEqual([
+      ["TGT-1", "set and assigned", "-"],
+      ["TGT-2", "set; already assigned", "-"],
+      ["TGT-3", "set; local task", "-"],
+      ["TGT-4", "linear_write_failed", "Linear rejected the claim"],
+      ["TGT-5", "rate_limited", `Linear is rate limited; retry at ${retryAt}`],
+    ]);
+  });
+
   it("enforces Linear ownership through the production plugin CLI", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
       const request = JSON.parse(String(init?.body)) as {
@@ -587,7 +642,10 @@ describe("bb tasks CLI", () => {
   });
 
   it("assigns batches in human and JSON modes and validates assign-only options and bounds", async () => {
-    const { bb, harness } = createFakePluginHost({ pluginId: "tasks" });
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "tasks",
+      sdk: { projects: { list: async () => [{ id: "proj_assignment" }] } },
+    });
     await plugin(bb);
     stdout(
       await harness.runCli([
@@ -597,6 +655,8 @@ describe("bb tasks CLI", () => {
         "Assignment",
         "--prefix",
         "ASN",
+        "--link-bb-project",
+        "proj_assignment",
       ]),
     );
     for (const title of ["First", "Second"])
@@ -702,9 +762,30 @@ describe("bb tasks CLI", () => {
         ),
       ).results,
     ).toEqual([
-      expect.objectContaining({ key: "TGT-1", claimed: false }),
-      expect.objectContaining({ key: "TGT-2", claimed: false }),
+      expect.objectContaining({
+        key: "TGT-1",
+        ok: true,
+        claimed: false,
+        ownership: "local",
+      }),
+      expect.objectContaining({
+        key: "TGT-2",
+        ok: true,
+        claimed: false,
+        ownership: "local",
+      }),
     ]);
+    const humanSet = stdout(
+      await harness.runCli([
+        "execution-target",
+        "set",
+        "TGT-1",
+        "--bb-project",
+        "proj_override",
+      ]),
+    );
+    expect(humanSet).toMatch(/^TASK\s+RESULT\s+DETAIL/mu);
+    expect(humanSet).toMatch(/TGT-1\s+set; local task\s+-/u);
     expect(
       stdout(await harness.runCli(["execution-target", "clear", "TGT-1"])),
     ).toContain("cleared");
@@ -715,23 +796,44 @@ describe("bb tasks CLI", () => {
         ),
       ).results[0].target,
     ).toEqual({ bbProjectId: "proj_fallback", source: "tracker_project" });
-    await expect(
-      harness.runCli([
-        "execution-target",
-        "set",
-        "TGT-1",
-        "--bb-project",
-        "proj_missing",
-      ]),
-    ).resolves.toMatchObject({
-      exitCode: 1,
-      stderr: expect.stringContaining("unavailable"),
+    expect(
+      JSON.parse(
+        stdout(
+          await harness.runCli([
+            "execution-target",
+            "set",
+            "TGT-1",
+            "--bb-project",
+            "proj_missing",
+            "--json",
+          ]),
+        ),
+      ).results[0],
+    ).toMatchObject({
+      key: "TGT-1",
+      ok: false,
+      error: { code: "spawn_target_invalid" },
     });
     await expect(
       harness.runCli(["execution-target", "list", "TGT-1", "tgt-1"]),
     ).resolves.toMatchObject({
       exitCode: 1,
       stderr: "task keys must be unique",
+    });
+    const taskId = JSON.parse(
+      stdout(await harness.runCli(["list", "--project", "TGT", "--json"])),
+    ).tasks[0].id as string;
+    await expect(
+      harness.runCli(["execution-target", "list", "TGT-1", taskId]),
+    ).resolves.toMatchObject({
+      exitCode: 1,
+      stderr: "tasks must be unique",
+    });
+    await expect(
+      harness.runCli(["execution-target", "set", "--help"]),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: expect.stringContaining("execution-target set"),
     });
 
     await harness.dispose();

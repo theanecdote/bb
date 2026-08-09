@@ -81,7 +81,7 @@ target another enrolled machine.
 | `bb tasks preset list\|create\|update\|delete`        | Manage reusable agent execution presets.                                                                                            |
 | `bb tasks delegate <key>`                             | Start and attach a new agent thread using a preset.                                                                                 |
 | `bb tasks assign <key...>`                            | Assign up to 25 tasks to a BB project; `--start --preset NAME` starts one worker per task.                                          |
-| `bb tasks execution-target list\|set\|clear <key...>` | Inspect, set, or clear task-level BB project targets for up to 25 tasks; cleared tasks fall back to their tracker-project link.     |
+| `bb tasks execution-target list\|set\|clear <key...>` | Inspect, set, or clear task-level BB project targets for up to 25 tasks; set reports a typed outcome for every task.                |
 | `bb tasks attach <key-or-id>`                         | Attach the current bb thread to a task when it was not delegated from Tasks.                                                        |
 | `bb tasks threads <key>`                              | List the bb threads attached to a task.                                                                                             |
 | `bb tasks label create\|list\|delete`                 | Manage project-scoped labels.                                                                                                       |
@@ -117,7 +117,10 @@ attach artifacts, and move completed work to `in_review`.
 Assigning or dispatching a mapped Linear task first reassigns its authoritative
 human owner to the authenticated Linear viewer. BB presets and providers are
 worker configuration, never Linear assignees. Bulk assignment reports a typed
-result per task and may partially succeed.
+result per task and may partially succeed. Setting execution targets does the
+same, distinguishing newly claimed, unchanged, and local-task successes; after
+a Linear rate limit, untouched tasks are reported as rate limited rather than
+started.
 
 If work begins outside the Delegate action, the agent can associate its current
 thread with `bb tasks attach KEY`.

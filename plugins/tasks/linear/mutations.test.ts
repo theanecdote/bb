@@ -88,6 +88,17 @@ function setup() {
 }
 
 describe("LinearMutationBridge", () => {
+  it("rejects a changed viewer before updating the Linear issue", async () => {
+    const h = setup();
+
+    await expect(
+      h.bridge.claimTask(h.task.id, "viewer-a"),
+    ).rejects.toMatchObject({
+      code: "viewer_changed",
+    });
+    expect(h.client.updateIssue).not.toHaveBeenCalled();
+  });
+
   it("reuses the persisted viewer only when the API key fingerprint matches", async () => {
     const h = setup();
     h.mappings.updateSyncState({
@@ -155,6 +166,109 @@ describe("LinearMutationBridge", () => {
     expect(newClient.updateIssue).toHaveBeenCalledWith("issue", {
       assigneeId: "new-viewer",
     });
+  });
+
+  it("rejects a snapshot invalidated while the live viewer is pending", async () => {
+    const h = setup();
+    const before = h.mappings.getIssueMappingByTask(h.task.id);
+    let resolveViewer!: (viewer: { id: string; name: string }) => void;
+    vi.mocked(h.client.viewer).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveViewer = resolve;
+        }),
+    );
+    let current = true;
+    const bridge = createLinearMutationBridge({
+      client: async () => ({
+        generation: 1,
+        client: h.client,
+        apiKeyFingerprint: "key-a",
+      }),
+      mappings: h.mappings,
+      isCurrentSnapshot: () => current,
+    });
+
+    const claim = bridge.claimTask(h.task.id, "viewer-a");
+    await vi.waitFor(() => expect(h.client.viewer).toHaveBeenCalledOnce());
+    current = false;
+    resolveViewer({ id: "viewer-a", name: "Viewer A" });
+
+    await expect(claim).rejects.toMatchObject({ code: "viewer_changed" });
+    expect(h.client.updateIssue).not.toHaveBeenCalled();
+    expect(h.mappings.getIssueMappingByTask(h.task.id)).toEqual(before);
+  });
+
+  it("rejects an unchanged assignee when its viewer snapshot became stale", async () => {
+    const h = setup();
+    const mapping = h.mappings.getIssueMappingByTask(h.task.id)!;
+    h.mappings.upsertIssueMapping({
+      ...mapping,
+      assignee: {
+        id: "viewer-a",
+        name: "Viewer A",
+        displayName: "Viewer A",
+        initials: "VA",
+        avatarUrl: null,
+      },
+    });
+    const before = h.mappings.getIssueMappingByTask(h.task.id);
+    let resolveViewer!: (viewer: { id: string; name: string }) => void;
+    vi.mocked(h.client.viewer).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveViewer = resolve;
+        }),
+    );
+    let current = true;
+    const bridge = createLinearMutationBridge({
+      client: async () => ({
+        generation: 1,
+        client: h.client,
+        apiKeyFingerprint: "key-a",
+      }),
+      mappings: h.mappings,
+      isCurrentSnapshot: () => current,
+    });
+
+    const claim = bridge.claimTask(h.task.id, "viewer-a");
+    await vi.waitFor(() => expect(h.client.viewer).toHaveBeenCalledOnce());
+    current = false;
+    resolveViewer({ id: "viewer-a", name: "Viewer A" });
+
+    await expect(claim).rejects.toMatchObject({ code: "viewer_changed" });
+    expect(h.client.updateIssue).not.toHaveBeenCalled();
+    expect(h.mappings.getIssueMappingByTask(h.task.id)).toEqual(before);
+  });
+
+  it("does not persist a claim when the snapshot rotates during the write", async () => {
+    const h = setup();
+    const before = h.mappings.getIssueMappingByTask(h.task.id);
+    let resolveUpdate!: (issue: LinearIssue) => void;
+    vi.mocked(h.client.updateIssue).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+    let current = true;
+    const bridge = createLinearMutationBridge({
+      client: async () => ({
+        generation: 1,
+        client: h.client,
+        apiKeyFingerprint: "key-a",
+      }),
+      mappings: h.mappings,
+      isCurrentSnapshot: () => current,
+    });
+
+    const claim = bridge.claimTask(h.task.id, "viewer");
+    await vi.waitFor(() => expect(h.client.updateIssue).toHaveBeenCalledOnce());
+    current = false;
+    resolveUpdate(h.updated);
+
+    await expect(claim).rejects.toMatchObject({ code: "viewer_changed" });
+    expect(h.mappings.getIssueMappingByTask(h.task.id)).toEqual(before);
   });
 
   it("does not change the mapping when an upstream claim fails", async () => {

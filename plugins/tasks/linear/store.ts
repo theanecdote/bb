@@ -375,6 +375,12 @@ export function createLinearMappingStore(db: PluginDatabase) {
       viewer_display_name = ?, api_key_fingerprint = ?
     WHERE id = 1
   `);
+  const clearViewerIdentity = db.prepare(`
+    UPDATE linear_sync_state SET
+      viewer_id = NULL, viewer_name = NULL, viewer_display_name = NULL,
+      api_key_fingerprint = NULL
+    WHERE id = 1
+  `);
 
   const getTeamMapping = (linearTeamId: string) => {
     const row = getTeam.get(linearTeamId);
@@ -578,6 +584,9 @@ export function createLinearMappingStore(db: PluginDatabase) {
         lastErrorCode: row.last_error_code,
         retryAt: row.retry_at,
       };
+    },
+    clearViewerIdentity() {
+      clearViewerIdentity.run();
     },
     updateSyncState(state: LinearSyncState) {
       updateSync.run(

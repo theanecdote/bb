@@ -93,27 +93,32 @@ function task(index: number, linearSource: Task["linearSource"] = null): Task {
   };
 }
 
-const mapped = (active: boolean, assigneeId = "other") => ({
+const mapped = (active: boolean, assigneeId: string | null = "other") => ({
   identifier: "ENG-1",
   url: "https://linear.app/acme/issue/ENG-1",
   active,
-  assignee: {
-    id: assigneeId,
-    name: "Other Owner",
-    displayName: "Other Owner",
-    initials: "OO",
-    avatarUrl: null,
-  },
+  assignee:
+    assigneeId === null
+      ? null
+      : {
+          id: assigneeId,
+          name: "Other Owner",
+          displayName: "Other Owner",
+          initials: "OO",
+          avatarUrl: null,
+        },
 });
 
 function renderList(
   options: {
     tasks?: Task[];
+    listTasks?: () => unknown;
     presets?: (typeof preset)[];
     listPresets?: () => unknown;
     delegateMany?: (input: Record<string, unknown>) => unknown;
     executionTargetsSet?: (input: Record<string, unknown>) => unknown;
     executionTargetsClear?: (input: Record<string, unknown>) => unknown;
+    linearStatus?: () => unknown;
   } = {},
 ) {
   const tasks = options.tasks ?? [task(1), task(2)];
@@ -126,24 +131,27 @@ function renderList(
         listBbProjects: () => ({
           bbProjects: [{ id: "proj_frontend", name: "Frontend" }],
         }),
-        linearStatus: () => ({
-          configured: true,
-          viewerId: "viewer-1",
-          viewerName: "fallback@example.com",
-          viewerDisplayName: "Persisted Viewer",
-        }),
+        linearStatus:
+          options.linearStatus ??
+          (() => ({
+            configured: true,
+            viewerId: "viewer-1",
+            viewerName: "fallback@example.com",
+            viewerDisplayName: "Persisted Viewer",
+          })),
         listFolders: () => ({ folders: [] }),
         listPresets:
           options.listPresets ??
           (() => ({ presets: options.presets ?? [preset] })),
         sidebarSummary: () => ({ projects: [] }),
         listLabels: () => ({ labels: [] }),
-        listTasks: () => ({ ok: true, tasks }),
+        listTasks: options.listTasks ?? (() => ({ ok: true, tasks })),
         listTaskThreads: () => ({ taskThreads: [] }),
         listComments: () => ({ comments: [] }),
         listAttachments: () => ({ attachments: [] }),
         delegateMany: options.delegateMany ?? (() => ({ results: [] })),
-        executionTargetsSet: options.executionTargetsSet ?? (() => ({})),
+        executionTargetsSet:
+          options.executionTargetsSet ?? (() => ({ results: [] })),
         executionTargetsClear: options.executionTargetsClear ?? (() => ({})),
       },
     },
@@ -283,6 +291,10 @@ describe("BulkToolbar", () => {
     resolvePresets({ presets: [preset] });
     const chooser = await slot.findByLabelText("Agent preset");
     await waitFor(() => expect(document.activeElement).toBe(chooser));
+    const command = slot.getByLabelText("Command");
+    command.focus();
+    await slot.emitRealtime("projects:changed", {});
+    await waitFor(() => expect(document.activeElement).toBe(command));
     fireEvent.change(chooser, { target: { value: PRESET_ID } });
     expect(
       await slot.findByRole("dialog", { name: /Assign and start/ }),
@@ -305,6 +317,39 @@ describe("BulkToolbar", () => {
     fireEvent.click(slot.getByRole("button", { name: "Clear", exact: true }));
     await selectAll(slot);
 
+    resolvePresets({ presets: [preset] });
+    const chooser = await slot.findByLabelText("Agent preset");
+    fireEvent.change(chooser, { target: { value: PRESET_ID } });
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+  });
+
+  it("abandons a pending start when a refresh implicitly prunes the selection", async () => {
+    let resolvePresets!: (value: { presets: (typeof preset)[] }) => void;
+    let visibleTasks = [task(1), task(2)];
+    const slot = renderList({
+      listTasks: () => ({ ok: true, tasks: visibleTasks }),
+      listPresets: () =>
+        new Promise((resolve) => {
+          resolvePresets = resolve;
+        }),
+    });
+    await selectAll(slot);
+    fireEvent.contextMenu(
+      slot.container.querySelector('[data-task-key="TSK-1"]')!,
+    );
+    fireEvent.click(await slot.findByText("Assign & start selected"));
+
+    visibleTasks = [];
+    await slot.emitRealtime("tasks:changed", {});
+    await waitFor(() =>
+      expect(
+        slot.queryByRole("toolbar", { name: "Bulk task actions" }),
+      ).toBeNull(),
+    );
+
+    visibleTasks = [task(1), task(2)];
+    await slot.emitRealtime("tasks:changed", {});
+    await selectAll(slot);
     resolvePresets({ presets: [preset] });
     const chooser = await slot.findByLabelText("Agent preset");
     fireEvent.change(chooser, { target: { value: PRESET_ID } });
@@ -356,25 +401,169 @@ describe("BulkToolbar", () => {
     ).toBeNull();
   });
 
-  it("sends bulk execution target set and clear payloads", async () => {
-    const executionTargetsSet = vi.fn(() => ({}));
+  it("confirms ownership and reports bulk target success counts", async () => {
+    const executionTargetsSet = vi.fn(() => ({
+      results: [
+        {
+          ok: true as const,
+          taskId: TASK_IDS[0],
+          claimed: true,
+          ownership: "claimed" as const,
+        },
+        {
+          ok: true as const,
+          taskId: TASK_IDS[1],
+          claimed: false,
+          ownership: "local" as const,
+        },
+      ],
+    }));
     const executionTargetsClear = vi.fn(() => ({}));
-    const slot = renderList({ executionTargetsSet, executionTargetsClear });
+    const slot = renderList({
+      tasks: [task(1, mapped(true)), task(2)],
+      executionTargetsSet,
+      executionTargetsClear,
+    });
     await selectAll(slot);
     fireEvent.change(slot.getByLabelText("Set BB project"), {
       target: { value: "proj_frontend" },
     });
     fireEvent.click(slot.getByRole("button", { name: "Save target" }));
+    expect(executionTargetsSet).not.toHaveBeenCalled();
+    expect(slot.getByRole("dialog").textContent).toContain(
+      "reassigned to Persisted Viewer",
+    );
+    confirm(slot, "Set target");
     await waitFor(() => expect(executionTargetsSet).toHaveBeenCalledOnce());
     expect(executionTargetsSet).toHaveBeenCalledWith({
       taskIds: TASK_IDS.slice(0, 2),
       bbProjectId: "proj_frontend",
+      expectedViewerId: "viewer-1",
     });
+    expect((await slot.findByRole("status")).textContent).toContain(
+      "1 claimed, 0 unchanged, 1 local",
+    );
     fireEvent.click(slot.getByRole("button", { name: "Clear targets" }));
     await waitFor(() => expect(executionTargetsClear).toHaveBeenCalledOnce());
     expect(executionTargetsClear).toHaveBeenCalledWith({
       taskIds: TASK_IDS.slice(0, 2),
     });
+  });
+
+  it("waits for viewer identity before confirming mapped ownership", async () => {
+    let resolveStatus!: (value: unknown) => void;
+    const slot = renderList({
+      tasks: [task(1, mapped(true))],
+      linearStatus: () =>
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        }),
+    });
+    await selectAll(slot);
+    fireEvent.change(slot.getByLabelText("Set BB project"), {
+      target: { value: "proj_frontend" },
+    });
+    const save = slot.getByRole("button", { name: "Save target" });
+    expect(save.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(save);
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    resolveStatus({
+      configured: true,
+      viewerId: "viewer-1",
+      viewerName: "Resolved Viewer",
+      viewerDisplayName: null,
+    });
+    await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(save);
+    expect(slot.getByRole("dialog").textContent).toContain("Resolved Viewer");
+  });
+
+  it("closes target confirmation when a Linear refresh fails with stale identity", async () => {
+    let rejectRefresh = false;
+    const executionTargetsSet = vi.fn(() => ({ results: [] }));
+    const slot = renderList({
+      tasks: [task(1, mapped(true))],
+      linearStatus: async () => {
+        if (rejectRefresh) throw new Error("Linear status unavailable");
+        return {
+          configured: true,
+          viewerId: "viewer-1",
+          viewerName: "viewer@example.com",
+          viewerDisplayName: "Persisted Viewer",
+        };
+      },
+      executionTargetsSet,
+    });
+    await selectAll(slot);
+    fireEvent.change(slot.getByLabelText("Set BB project"), {
+      target: { value: "proj_frontend" },
+    });
+    const save = slot.getByRole("button", { name: "Save target" });
+    await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(save);
+    expect(slot.getByRole("dialog")).toBeTruthy();
+
+    rejectRefresh = true;
+    await slot.emitRealtime("linear:changed", null);
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    expect(save.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(save);
+    expect(slot.queryByRole("dialog")).toBeNull();
+    expect(executionTargetsSet).not.toHaveBeenCalled();
+  });
+
+  it("reports an unassigned mapped issue separately from other owners", async () => {
+    const slot = renderList({ tasks: [task(1, mapped(true, null))] });
+    await selectAll(slot);
+    fireEvent.change(slot.getByLabelText("Set BB project"), {
+      target: { value: "proj_frontend" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Save target" }));
+    const description = slot.getByRole("dialog").textContent;
+    expect(description).toContain("0 currently have another owner");
+    expect(description).toContain("1 are unassigned");
+  });
+
+  it("reports target partial failures and rate-limit retry time", async () => {
+    const slot = renderList({
+      executionTargetsSet: () => ({
+        results: [
+          {
+            ok: true,
+            taskId: TASK_IDS[0],
+            claimed: false,
+            ownership: "unchanged",
+          },
+          {
+            ok: false,
+            taskId: TASK_IDS[1],
+            error: {
+              code: "rate_limited",
+              message: "Linear rate limited",
+              retryAt: "2026-08-09T01:00:00Z",
+            },
+          },
+          {
+            ok: false,
+            taskId: TASK_IDS[2],
+            error: {
+              code: "viewer_changed",
+              message: "Viewer changed",
+            },
+          },
+        ],
+      }),
+    });
+    await selectAll(slot);
+    fireEvent.change(slot.getByLabelText("Set BB project"), {
+      target: { value: "proj_frontend" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Save target" }));
+    confirm(slot, "Set target");
+    expect((await slot.findByRole("status")).textContent).toContain(
+      "0 claimed, 1 unchanged, 0 local; 2 failed: Linear rate limited (retry at 2026-08-09T01:00:00Z); Linear viewer changed; review and confirm again",
+    );
   });
 
   it("never calls target RPCs for an oversized direct toolbar", async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@bb/plugin-sdk/testing/app";
 
@@ -873,23 +873,60 @@ describe("tasks app shell", () => {
     expect(slot.queryByRole("button", { name: "Clear override" })).toBeNull();
   });
 
-  it("shows detail error toasts when setting or clearing an override fails", async () => {
+  it("confirms detail ownership and reports set success and typed failures", async () => {
     const bbProject = { id: "bb-project-1", name: "Tasks workspace" };
     const task = {
       ...pagerTask("TSK-4", "todo", 1),
       title: "Targeted task",
       description: "",
       labelIds: [],
+      linearMapped: true,
+      linearSource: {
+        identifier: "ENG-4",
+        url: "https://linear.app/acme/issue/ENG-4",
+        active: true,
+        assignee: null,
+      },
       executionTarget: {
         bbProjectId: bbProject.id,
         source: "task" as const,
       },
     };
+    const setTarget = vi
+      .fn()
+      .mockResolvedValueOnce({
+        results: [
+          {
+            ok: true,
+            taskId: task.id,
+            claimed: true,
+            ownership: "claimed",
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        results: [
+          {
+            ok: false,
+            taskId: task.id,
+            error: {
+              code: "linear_write_failed",
+              message: "Could not set execution target",
+            },
+          },
+        ],
+      });
     const slot = renderSlot(
       app.navPanels[0]!,
       { subPath: "task/TSK-4" },
       {
         rpc: seededRpc({
+          linearStatus: () => ({
+            configured: true,
+            viewerId: "viewer-1",
+            viewerName: "viewer@example.com",
+            viewerDisplayName: "Persisted Linear Viewer",
+          }),
           getTaskByKey: () => ({ task }),
           listTasks: () => ({ ok: true, tasks: [task] }),
           listLabels: () => ({ labels: [] }),
@@ -901,9 +938,7 @@ describe("tasks app shell", () => {
           }),
           listComments: () => ({ comments: [] }),
           listBbProjects: () => ({ bbProjects: [bbProject] }),
-          executionTargetsSet: async () => {
-            throw new Error("Could not set execution target");
-          },
+          executionTargetsSet: setTarget,
           executionTargetsClear: async () => {
             throw new Error("Could not clear execution target");
           },
@@ -915,6 +950,20 @@ describe("tasks app shell", () => {
       { target: { value: bbProject.id } },
     );
     fireEvent.click(slot.getByRole("button", { name: "Set override" }));
+    const dialog = await slot.findByRole("dialog", {
+      name: "Set execution target?",
+    });
+    expect(dialog.textContent).toContain("Persisted Linear Viewer");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Set target" }));
+    expect(
+      await slot.findByText("1 claimed, 0 unchanged, 0 local"),
+    ).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: "Set override" }));
+    fireEvent.click(
+      within(await slot.findByRole("dialog")).getByRole("button", {
+        name: "Set target",
+      }),
+    );
     expect(
       await slot.findByText("Could not set execution target"),
     ).toBeTruthy();
@@ -923,6 +972,73 @@ describe("tasks app shell", () => {
     expect(
       await slot.findByText("Could not clear execution target"),
     ).toBeTruthy();
+  });
+
+  it("closes detail target confirmation when a Linear refresh fails with stale identity", async () => {
+    const bbProject = { id: "bb-project-1", name: "Tasks workspace" };
+    const task = {
+      ...pagerTask("TSK-4", "todo", 1),
+      title: "Targeted task",
+      description: "",
+      labelIds: [],
+      linearMapped: true,
+      linearSource: {
+        identifier: "ENG-4",
+        url: "https://linear.app/acme/issue/ENG-4",
+        active: true,
+        assignee: null,
+      },
+      executionTarget: null,
+    };
+    let rejectRefresh = false;
+    const setTarget = vi.fn(() => ({ results: [] }));
+    const slot = renderSlot(
+      app.navPanels[0]!,
+      { subPath: "task/TSK-4" },
+      {
+        rpc: seededRpc({
+          linearStatus: async () => {
+            if (rejectRefresh) throw new Error("Linear status unavailable");
+            return {
+              configured: true,
+              viewerId: "viewer-1",
+              viewerName: "viewer@example.com",
+              viewerDisplayName: "Persisted Linear Viewer",
+            };
+          },
+          getTaskByKey: () => ({ task }),
+          listTasks: () => ({ ok: true, tasks: [task] }),
+          listLabels: () => ({ labels: [] }),
+          listAttachments: () => ({ attachments: [] }),
+          listTaskThreads: () => ({ taskThreads: [] }),
+          listTaskPullRequests: () => ({
+            pullRequests: [],
+            unavailableThreadIds: [],
+          }),
+          listComments: () => ({ comments: [] }),
+          listBbProjects: () => ({ bbProjects: [bbProject] }),
+          executionTargetsSet: setTarget,
+        }),
+      },
+    );
+    fireEvent.change(
+      await slot.findByRole("combobox", { name: "Execution target project" }),
+      { target: { value: bbProject.id } },
+    );
+    const setOverride = slot.getByRole("button", { name: "Set override" });
+    await waitFor(() =>
+      expect(setOverride.hasAttribute("disabled")).toBe(false),
+    );
+    fireEvent.click(setOverride);
+    expect(await slot.findByRole("dialog")).toBeTruthy();
+
+    rejectRefresh = true;
+    await slot.emitRealtime("linear:changed", null);
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    expect(setOverride.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(setOverride);
+    expect(slot.queryByRole("dialog")).toBeNull();
+    expect(setTarget).not.toHaveBeenCalled();
   });
 
   it("shows the empty state and opens the New project dialog", async () => {

@@ -119,6 +119,7 @@ export interface TaskRowProps {
   labelsById: Map<string, Label>;
   /** Labels belonging to this task's project, for the context menu. */
   projectLabels: readonly Label[];
+  bbProjectNames: ReadonlyMap<string, string>;
   onEdit: EditFn;
   onOpen: () => void;
   /** A mutation for this row is in flight. */
@@ -143,6 +144,7 @@ export function TaskRow({
   showProject,
   labelsById,
   projectLabels,
+  bbProjectNames,
   onEdit,
   onOpen,
   pending,
@@ -230,7 +232,8 @@ export function TaskRow({
               title={`Execution target (${task.executionTarget.source === "task" ? "task override" : "tracker project"})`}
               className="max-w-32 truncate"
             >
-              {task.executionTarget.bbProjectId}
+              {bbProjectNames.get(task.executionTarget.bbProjectId) ??
+                task.executionTarget.bbProjectId}
             </span>
           ) : null}
           {task.linearSource ? (

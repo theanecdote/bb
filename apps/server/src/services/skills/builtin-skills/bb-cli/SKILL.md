@@ -134,8 +134,9 @@ message agents, or inspect projects, providers, and environments.
 - `bb tasks execution-target set <key-or-id>... --bb-project <project-id>
 [--json]` sets a task-level override. `bb tasks execution-target clear
 <key-or-id>... [--json]` removes it.
-- These commands accept 1–25 unique tasks. Delegation resolves the task
-  override first, then falls back to the tracker project's BB project link.
+- These commands accept 1–25 unique tasks. Assignment and delegation use an
+  explicit `--bb-project` when supplied, then a task override, then the tracker
+  project's BB project link.
 
 - Use `bb thread spawn --project <project-id> --prompt "..."` to create another
   thread. Pass the intended project explicitly; the CLI does not infer it from

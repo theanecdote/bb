@@ -12,6 +12,7 @@ import type {
 import type { TasksApiStore } from "../api";
 import {
   LinearMutationError,
+  LinearViewerChangedError,
   type LinearMutationBridge,
 } from "../linear/mutations";
 import {
@@ -360,27 +361,6 @@ export function handlers(
         "inactive_mapping",
         "This task has an inactive historical Linear mapping",
       );
-    if (!input.start) {
-      if (
-        input.bbProjectId &&
-        !input.availableProjectIds.has(input.bbProjectId)
-      )
-        throw new DelegationError(
-          "spawn_target_invalid",
-          `BB project is unavailable: ${input.bbProjectId}`,
-        );
-      return {
-        task,
-        project,
-        preset: null,
-        bbProjectId: "",
-        targetSource: "tracker_project",
-        environment: null,
-        execution: null,
-        prompt: null,
-        title: delegatedThreadTitle(task),
-      };
-    }
     const ownTarget =
       input.bbProjectId ?? store.executionTargets([task.id]).get(task.id);
     const bbProjectId = ownTarget ?? requireLinkedBbProject(project);
@@ -389,6 +369,19 @@ export function handlers(
         "spawn_target_invalid",
         `BB project is unavailable: ${bbProjectId}`,
       );
+    if (!input.start) {
+      return {
+        task,
+        project,
+        preset: null,
+        bbProjectId,
+        targetSource: ownTarget ? "task" : "tracker_project",
+        environment: null,
+        execution: null,
+        prompt: null,
+        title: delegatedThreadTitle(task),
+      };
+    }
     if (!input.presetId)
       throw new Error("Preset not found: a preset is required when starting");
     const preset = requirePreset(store.tasks, input.presetId);
@@ -569,10 +562,7 @@ export function handlers(
           );
         }
         const results: DelegateManyResult[] = [];
-        const projects =
-          input.start || input.bbProjectId
-            ? await bb.sdk.projects.list({ includePersonal: true })
-            : [];
+        const projects = await bb.sdk.projects.list({ includePersonal: true });
         const availableProjectIds = new Set(
           projects.map((project) => project.id),
         );
@@ -729,30 +719,115 @@ export function handlers(
     },
 
     async executionTargetsSet(input) {
-      const available = await bb.sdk.projects.list({ includePersonal: true });
-      if (!available.some((project) => project.id === input.bbProjectId))
-        throw new DelegationError(
-          "spawn_target_invalid",
-          `BB project is unavailable: ${input.bbProjectId}`,
-        );
-      const tasks = input.taskIds.map((taskId) =>
-        requireTask(store.tasks, taskId),
+      type SetResult = z.infer<
+        typeof delegationRpcContract.executionTargetsSet.output
+      >["results"][number];
+      const results: SetResult[] = [];
+      const available = await bb.sdk.projects
+        .list({ includePersonal: true })
+        .catch(() => []);
+      const projectAvailable = available.some(
+        (project) => project.id === input.bbProjectId,
       );
-      const sources = store.linearSources(input.taskIds);
-      for (const task of tasks) {
-        const source = sources.get(task.id);
-        if (source && !source.active)
-          throw new DelegationError(
-            "inactive_mapping",
-            "This task has an inactive historical Linear mapping",
-          );
+      const tasks = new Map<string, Task>();
+      for (const taskId of input.taskIds) {
+        try {
+          tasks.set(taskId, requireTask(store.tasks, taskId));
+        } catch (error) {
+          results[input.taskIds.indexOf(taskId)] = {
+            ok: false,
+            taskId,
+            error: {
+              code: "task_not_found",
+              message:
+                error instanceof Error ? error.message : "Task not found",
+            },
+          };
+        }
       }
-      const results = [];
-      for (const task of tasks) {
-        const claim = await mutations?.claimTask(task.id);
-        store.setExecutionTarget(task.id, input.bbProjectId);
-        publishTasksChanged(bb, task.id, task.projectId);
-        results.push({ taskId: task.id, claimed: claim?.claimed ?? false });
+      const sources = store.linearSources(input.taskIds);
+      for (const [taskId, task] of tasks) {
+        const source = sources.get(task.id);
+        if (!projectAvailable) {
+          results[input.taskIds.indexOf(taskId)] = {
+            ok: false,
+            taskId,
+            error: {
+              code: "spawn_target_invalid",
+              message: `BB project is unavailable: ${input.bbProjectId}`,
+            },
+          };
+        } else if (source && !source.active) {
+          results[input.taskIds.indexOf(taskId)] = {
+            ok: false,
+            taskId,
+            error: {
+              code: "inactive_mapping",
+              message: "This task has an inactive historical Linear mapping",
+            },
+          };
+        }
+      }
+      let rateLimited: { retryAt?: string } | undefined;
+      for (const [index, taskId] of input.taskIds.entries()) {
+        if (results[index]) continue;
+        const task = tasks.get(taskId)!;
+        if (rateLimited) {
+          results[index] = {
+            ok: false,
+            taskId,
+            error: {
+              code: "rate_limited",
+              message: "Linear is rate limited",
+              ...(rateLimited.retryAt ? { retryAt: rateLimited.retryAt } : {}),
+            },
+          };
+          continue;
+        }
+        try {
+          const claim = await mutations?.claimTask(
+            task.id,
+            input.expectedViewerId,
+          );
+          store.setExecutionTarget(task.id, input.bbProjectId);
+          publishTasksChanged(bb, task.id, task.projectId);
+          results[index] = {
+            ok: true,
+            taskId,
+            claimed: claim?.claimed ?? false,
+            ownership:
+              !claim || !claim.viewerId
+                ? "local"
+                : claim.claimed
+                  ? "claimed"
+                  : "unchanged",
+          };
+        } catch (error) {
+          const isRateLimit =
+            error instanceof LinearMutationError &&
+            error.code === "linear_rate_limited";
+          if (isRateLimit)
+            rateLimited = error.retryAt ? { retryAt: error.retryAt } : {};
+          results[index] = {
+            ok: false,
+            taskId,
+            error: {
+              code: isRateLimit
+                ? "rate_limited"
+                : error instanceof LinearViewerChangedError
+                  ? "viewer_changed"
+                  : error instanceof LinearMutationError &&
+                      error.code === "inactive_mapping"
+                    ? "inactive_mapping"
+                    : "linear_write_failed",
+              message:
+                error instanceof Error ? error.message : "Linear write failed",
+              ...(error instanceof LinearMutationError && error.retryAt
+                ? { retryAt: error.retryAt }
+                : {}),
+            },
+          };
+        }
       }
       return { results };
     },
